@@ -45,3 +45,9 @@ npm run build
 
 Add `?bot` to the URL to watch the bot play, `?bot=clumsy` for a worse one, `?seed=5` for a fixed battlefield and `?webgl` to force the fallback.
 `node scripts/shot.mjs <url> <folder> 2,6,12` saves screenshots at those seconds.
+
+## Scrambled picture on some Linux machines
+
+Chrome 159 on Wayland with Mesa 26.3 and Intel Lunar Lake shows WebGPU canvases cut into shuffled blocks at many window sizes. It's a browser or driver bug: a bare canvas without three.js does it too. `src/render/canvasGuard.ts` tests each size before using it and moves to the nearest one that displays correctly, usually 16 pixels away. Size the drawing buffer only through `sizeBuffer()` in `src/main.ts`, or the problem comes back.
+
+`?noguard` turns it off. Headless Chrome doesn't show the bug, so screenshots from `scripts/shot.mjs` can't confirm the fix; check in a real window.

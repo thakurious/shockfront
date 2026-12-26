@@ -147,7 +147,6 @@ export class View {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.aspect.value = w / h;
-    this.renderer.setSize(w, h, false);
   }
 
   /** Point the view at a new run. */

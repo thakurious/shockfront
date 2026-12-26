@@ -6,6 +6,7 @@ import { Sound } from './audio';
 import { Hints } from './hints';
 import { Hud } from './hud';
 import { Controls } from './input';
+import { CanvasGuard } from './render/canvasGuard';
 import { CSS } from './render/palette';
 import { View } from './render/view';
 import { Bot } from './sim/bot';
@@ -41,7 +42,7 @@ let bot: Bot | null = new Bot();
 let freeze = 0; // hit-stop: real seconds left almost frozen
 let slow = 1;
 let overAt = 0;
-let pixelRatio = Math.min(devicePixelRatio, 1.5);
+let quality = 1; // lowered when the GPU can't keep up
 
 function newSeed() { return Number(params.get('seed')) || (Math.random() * 2 ** 31) | 0; }
 
@@ -148,15 +149,27 @@ function watchSpeed(real: number) {
   stats.frames++;
   stats.ms += (real * 1000 - stats.ms) * 0.05;
   slowFrames = stats.ms > 21 ? slowFrames + 1 : 0;
-  if (slowFrames > 80 && pixelRatio > 0.7) {
-    pixelRatio = Math.max(0.7, pixelRatio * 0.85);
+  if (slowFrames > 80 && pixelRatio() > 0.7) {
+    quality *= 0.85;
     slowFrames = 0;
-    resize();
+    sizeBuffer();
   }
 }
 
+/** Read fresh each time: the display's scale changes when the window moves to another monitor. */
+const pixelRatio = () => Math.max(Math.min(devicePixelRatio, 1.5) * quality, 0.6);
+let guard: CanvasGuard | null = null;
+/** The only place the drawing buffer is sized, so no size reaches the screen without passing the guard. */
+function sizeBuffer() {
+  const w = Math.max(1, Math.floor(innerWidth * pixelRatio())), h = Math.max(1, Math.floor(innerHeight * pixelRatio()));
+  renderer.setDrawingBufferSize(...(guard?.safeSize(w, h) ?? [w, h]), 1);
+}
+
+let settle = 0;
 function resize() {
-  renderer.setPixelRatio(pixelRatio);
+  // CSS stretches the old buffer while a window is being dragged; it's redone once, when the dragging stops.
+  clearTimeout(settle);
+  settle = window.setTimeout(sizeBuffer, 120);
   view.resize(innerWidth, innerHeight);
   hud.resize(innerWidth, innerHeight, Math.min(devicePixelRatio, 2));
 }
@@ -216,6 +229,8 @@ vol.addEventListener('input', () => { store.set('vol', vol.valueAsNumber); sound
 
 try {
   await renderer.init();
+  if (!params.has('noguard')) guard = new CanvasGuard(renderer);
+  sizeBuffer();
   resize();
   await view.init();
   view.load(world);
@@ -229,4 +244,4 @@ try {
 }
 
 // For checking the game from outside (scripts/shot.mjs).
-Object.assign(window, { shockfront: { get world() { return world; }, get mode() { return mode; }, get webgpu() { return (renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend === true; }, stats, get pixelRatio() { return pixelRatio; } } });
+Object.assign(window, { shockfront: { get world() { return world; }, get mode() { return mode; }, get webgpu() { return (renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend === true; }, stats, get pixelRatio() { return pixelRatio(); }, get guard() { return guard; } } });
