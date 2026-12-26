@@ -17,8 +17,8 @@ const q = new Quaternion();
 const CHASSIS: Record<EnemyType, { radius: number; parts: () => [ModuleKind, number, number, number, number, number][] }> = {
   //            kind    x     y     z    radius armour
   raider: {
-    radius: 4.5,
-    parts: () => [['core', 0, 0, 0.8, 1.9, 0], ['flak', 0, -0.4, -3, 1.6, T.raider.gunArmor]],
+    radius: 6.5,
+    parts: () => [['core', 0, 0, 1.2, 2.8, 0], ['flak', 0, -0.6, -4.4, 2.2, T.raider.gunArmor]],
   },
   hulk: {
     radius: 14,
@@ -113,7 +113,7 @@ function raider(w: World, e: Enemy, dist: number, tokens: number, dt: number): n
     case 'circle':
       // Orbit at a distance, always moving, waiting for a turn.
       want.crossVectors(a, e.goal).normalize().multiplyScalar(cfg.speed * 0.75);
-      want.addScaledVector(a, ((dist - 115) / dist) * 0.7);
+      want.addScaledVector(a, ((dist - 92) / dist) * 0.7);
       face.copy(want);
       if (e.timer <= 0 && tokens > 0 && !p.dead) { e.state = 'approach'; e.timer = 6; tokens--; w.randomDir(e.goal); }
       break;
