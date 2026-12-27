@@ -143,11 +143,11 @@ fn marchGas(uv: vec2f, depthTex: texture_depth_2d, n: texture_3d<f32>, fac: text
     let ndv = abs(dot(d, n0));
     let graze = clamp(ndv, 0.22, 1.0);
     let ds = th * 2.35 / 26.0 / graze; var last = 0.0;
-    // Taut ragged ionizing shock-sheath right along the outer grazing silhouette of the supernova lobes!
-    let shellTex = textureSampleLevel(n, s, r1.xyz + n0 * 4.5, 0.0);
+    // Subtle wispy ionized grazing mist along ragged outer cloud crests (zero opaque chalk-white cutout border!).
+    let shellTex = textureSampleLevel(n, s, r1.xyz + n0 * 5.2, 0.0);
     let rimGraze = clamp(1.0 - ndv, 0.0, 1.0);
-    let shockSheath = (pow(rimGraze, 5.2) * (0.35 + 0.85 * shellTex.b) * starRim.xyz * 0.85
-                    + pow(rimGraze, 16.0) * mix(starRim.xyz, vec3f(2.4, 2.25, 2.05), 0.65) * 1.15)
+    let shockSheath = (pow(rimGraze, 4.6) * pow(shellTex.b, 1.4) * starRim.xyz * 0.34
+                    + pow(rimGraze, 12.0) * shellTex.g * mix(starRim.xyz, vec3f(1.8, 1.5, 1.15), 0.5) * 0.28)
                     * (1.0 - within) * smoothstep(2.4e6, 2.2e5, tstart);
     // The pattern is pinned to the point of the front nearest you and grows out of it.
     let pin = away.xyz * gap;
@@ -209,58 +209,62 @@ fn marchGas(uv: vec2f, depthTex: texture_depth_2d, n: texture_3d<f32>, fac: text
     if (tmax > tstart + th * 2.35 / graze) {
       F += FT * mix(starCore.xyz * 0.25, vec3f(2.4, 1.9, 1.3), core) * smoothstep(0.48, 1.0, last); at += FT * (tstart + th); seen += FT; FT *= 1.0 - smoothstep(0.48, 1.0, last);
     }
-    // Bind the ionized grazing shock-sheath strictly to actual ragged pyroclastic ash lobes (never a bare geometric sphere line!).
-    F += shockSheath * smoothstep(0.06, 0.42, seen);
+    // Delicate wispy ionizing fringe strictly on thin tattered outer ash wisps (never a bright white paper rim!).
+    F += shockSheath * smoothstep(0.05, 0.35, seen) * (1.0 - smoothstep(0.45, 0.92, seen) * 0.65);
     tfront = at / max(seen, 1.0e-4);
   }
   var placed = seen < 0.004;
 
-  // ---- Coronal Prominence Loops: twisted semi-circular magnetic plasma arches erupting cleanly off the visible supernova limb! ----
+  // ---- Delicate Wispy Solar Magnetic Prominence Arches (NASA SDO fibrous filaments, NEVER a thick neon hoop!) ----
   var prom = vec3f(0.0);
   if (gap > 8000.0 && tmax > 12000.0) {
     let tAnim = o2.w;
     let refUp = select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(away.y) > 0.9);
     let sideU = normalize(cross(refUp, away.xyz));
     let sideV = cross(away.xyz, sideU);
-    // Anchor right on the visible ragged cloud horizon R_vis = R + thick * 0.72!
-    let Rvis = R + thick * 0.72;
+    let Rvis = R + thick * 0.65;
     let cosLimb = clamp(Rvis / max(D, Rvis + 1.0), 0.14, 0.965);
     let sinLimb = sqrt(max(0.005, 1.0 - cosLimb * cosLimb));
-    for (var m = 0; m < 6; m++) {
+    for (var m = 0; m < 5; m++) {
       let fm = f32(m);
-      let phase = fract(tAnim * (0.014 + fm * 0.0031) + fm * 0.17);
+      let phase = fract(tAnim * (0.011 + fm * 0.0027) + fm * 0.21);
       let life = sin(phase * 3.14159265);
-      if (life < 0.08) { continue; }
-      let ang = fm * 1.047 + 0.12 + sin(tAnim * 0.012 + fm * 2.3) * 0.08;
+      if (life < 0.10) { continue; }
+      let ang = fm * 1.256 + 0.22 + sin(tAnim * 0.009 + fm * 2.1) * 0.06;
       let limbDir = normalize(sideU * cos(ang) + sideV * sin(ang));
       let footDir = normalize(away.xyz * cosLimb + limbDir * sinLimb);
       let spanDir = normalize(cross(away.xyz, limbDir));
       let planeN = normalize(cross(footDir, spanDir));
-      let archCenter = c + footDir * (Rvis * 1.04);
+      let archCenter = c + footDir * (Rvis * 1.03);
       let denom = dot(d, planeN);
-      if (abs(denom) < 0.02) { continue; }
+      if (abs(denom) < 0.03) { continue; }
       let tp = dot(archCenter, planeN) / denom;
       if (tp <= 4000.0 || tp >= tmax) { continue; }
       let hp = d * tp - archCenter;
       let lx = dot(hp, spanDir);
       let ly = dot(hp, footDir);
-      if (ly < -Rvis * 0.04) { continue; }
-      // Colossal solar prominence scale (~15–23% of Rvis): unmistakable semi-circular plasma bridge arching OUT into dark space & back!
-      let archR = Rvis * (0.15 + 0.065 * sin(fm * 2.9 + 0.8)) * (0.72 + 0.36 * phase);
-      let rLoop = length(vec2f(lx, ly));
-      let tubeW = archR * (0.11 + 0.04 * (1.0 - life));
-      let dTube = abs(rLoop - archR);
-      if (dTube > tubeW * 3.2) { continue; }
+      if (ly < -Rvis * 0.02) { continue; }
+      // Asymmetric solar magnetic dipole arch (9%–14% of Rvis), stretched & turbulently frayed into braided plasma strands!
+      let baseR = Rvis * (0.095 + 0.042 * sin(fm * 2.9 + 0.8)) * (0.76 + 0.32 * phase);
       let phi = atan2(ly, lx);
-      let footFade = smoothstep(-0.08, 0.24, sin(phi));
-      // Twisted fibrous solar magnetic flux ropes streaming along the semi-circular arch!
-      let strand1 = textureSampleLevel(n, s, vec3f(phi * 2.0 - tAnim * 0.06 + fm * 0.31, rLoop / max(archR, 1.0) * 3.4, fm * 0.43), 0.0).b;
-      let strand2 = textureSampleLevel(n, s, vec3f(phi * 5.2 + tAnim * 0.08, dTube / max(tubeW, 1.0) * 1.8, fm * 0.71), 0.0).g;
-      let coreRing = exp(-pow(dTube / (tubeW * 0.30), 2.0));
-      let outerMist = exp(-pow(dTube / (tubeW * 1.35), 2.0));
-      let fibers = 0.28 + 1.45 * pow(clamp(strand1 * 0.65 + strand2 * 0.45, 0.0, 1.0), 1.45);
-      let loopCol = mix(starCore.xyz * 1.35, mix(starRim.xyz * 1.4, vec3f(4.2, 2.8, 1.45), 0.78), coreRing);
-      let intensity = (coreRing * 1.45 + outerMist * 0.38) * fibers * footFade * life * (0.75 + 0.45 * misc.w);
+      let warpN = textureSampleLevel(n, s, vec3f(phi * 1.6 - tAnim * 0.04 + fm * 0.37, fm * 0.61, 0.23), 0.0);
+      let archRx = baseR * (1.18 + 0.24 * (warpN.r - 0.5));
+      let archRy = baseR * (0.76 + 0.36 * (warpN.g - 0.5) + 0.14 * sin(phi * 2.0 + fm));
+      let rEll = length(vec2f(lx / max(archRx, 1.0), ly / max(archRy, 1.0)));
+      // Thin feathery plasma flux-rope ribbons tapering gracefully toward the top of the loop!
+      let apexThin = 0.45 + 0.55 * (1.0 - clamp(sin(phi), 0.0, 1.0));
+      let tubeW = (0.048 + 0.022 * (1.0 - life)) * apexThin;
+      let dTube = abs(rEll - 1.0);
+      if (dTube > tubeW * 4.5) { continue; }
+      let footFade = smoothstep(-0.04, 0.28, sin(phi));
+      let strand1 = textureSampleLevel(n, s, vec3f(phi * 3.4 - tAnim * 0.06 + fm * 0.31, rEll * 6.5, fm * 0.43), 0.0).b;
+      let strand2 = textureSampleLevel(n, s, vec3f(phi * 7.8 + tAnim * 0.09, dTube / max(tubeW, 0.001) * 2.4, fm * 0.71), 0.0).g;
+      // Split into fine braided filaments with genuine dark gaps between strands!
+      let braid = smoothstep(0.32, 0.82, strand1 * 0.62 + strand2 * 0.52);
+      let coreStrand = exp(-pow(dTube / (tubeW * 0.45), 2.0)) * braid;
+      let softVeil = exp(-pow(dTube / (tubeW * 1.9), 2.0)) * (0.22 + 0.55 * strand1);
+      let loopCol = mix(starCore.xyz * 0.85, vec3f(2.6, 1.45, 0.62), coreStrand);
+      let intensity = (coreStrand * 0.72 + softVeil * 0.22) * footFade * life * (0.65 + 0.35 * misc.w);
       let behindFront = select(1.0, FT, tp > tfront);
       prom += loopCol * intensity * behindFront;
     }

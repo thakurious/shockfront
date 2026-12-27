@@ -421,13 +421,14 @@ export class OpenView extends View {
           this.kick(isLight ? 0.14 : 0.5);
           for (let k = 0; k < (isLight ? 1 : 4); k++) this.eject(m[0] + Math.sign(m[0]) * 0.35, m[1], m[2] + 0.2, Math.sign(m[0]), 0.2, 0.7);
         }
-        const scale = isLight ? 0.45 : isSwarm ? 0.65 : 1;
-        this.flashes.add(at, e.dir, big * 1.9 * scale, 0.07, 0.62, from); this.flashes.add(v.copy(at).addScaledVector(e.dir, big * 0.15), e.dir, big * 1.1 * scale, 0.045, 0.55, from);
-        if (!isLight && (e.owner || !this.inside)) B.add(v.copy(at).addScaledVector(e.dir, big * 0.5), { kind: 'jet', radius: big * 0.95 * scale, dur: 0.26, after: 0.55, dir: e.dir, vel: v2.copy(from).addScaledVector(e.dir, 34), drag: 2.6, hot: 1.2, soot: 0.4 });
-        for (let k = 0; k < (isLight ? 2 : 6); k++) this.puffs.add(v.copy(at).addScaledVector(e.dir, big * (0.2 + k * 0.32)).addScaledVector(v2.randomDirection(), big * 0.16), { to: big * scale * (0.42 + Math.random() * 0.4), from: big * 0.1, life: 1 + Math.random() * 1.3, vel: v2.randomDirection().multiplyScalar(5).addScaledVector(from, 0.93).addScaledVector(e.dir, 34 - k * 4), drag: 2.2, pale: isSwarm ? 0.8 : 0.35, thick: 0.62, hot: 0.5 });
-        E.burst(at, isLight ? 14 : e.hot ? 70 : 40, 130, 0.4, HOT, { dir: e.dir, cone: 0.24, vel: from });
-        E.burst(at, isLight ? 6 : 18, 60, 0.35, HOT, { cone: 1, vel: from });
-        this.light(at, e.weapon === 'repeater' ? [0.75, 1.1, 1.3] : FIRE, e.owner ? 1300 : 380, 0.12);
+        const scale = isLight ? 0.38 : isSwarm ? 0.52 : 0.78;
+        this.flashes.add(at, e.dir, big * 1.45 * scale, 0.055, 0.58, from); this.flashes.add(v.copy(at).addScaledVector(e.dir, big * 0.12), e.dir, big * 0.85 * scale, 0.04, 0.48, from);
+        // Vacuum gunfire: crisp flash + sparks + at most one faint fast-dissipating vapour wisp (zero thick smoke clouds blocking sight!).
+        if (!isLight && e.owner) B.add(v.copy(at).addScaledVector(e.dir, big * 0.4), { kind: 'jet', radius: big * 0.55 * scale, dur: 0.16, after: 0.28, dir: e.dir, vel: v2.copy(from).addScaledVector(e.dir, 34), drag: 2.8, hot: 1.1, soot: 0.12 });
+        if (!isLight) this.puffs.add(v.copy(at).addScaledVector(e.dir, big * 0.25), { to: big * scale * 0.34, from: big * 0.08, life: 0.38, vel: v2.copy(from).multiplyScalar(0.95).addScaledVector(e.dir, 26), drag: 2.8, pale: 0.65, thick: 0.16, hot: 0.35 });
+        E.burst(at, isLight ? 10 : e.hot ? 38 : 22, 125, 0.32, HOT, { dir: e.dir, cone: 0.22, vel: from });
+        E.burst(at, isLight ? 4 : 10, 52, 0.26, HOT, { cone: 0.9, vel: from });
+        this.light(at, e.weapon === 'repeater' ? [0.75, 1.1, 1.3] : FIRE, e.owner ? 1100 : 340, 0.1);
         return;
       }
       case 'rail': {
@@ -443,23 +444,22 @@ export class OpenView extends View {
           this.kick(beamKind === 'rail' ? 0.85 : 0.35);
         }
         const wakePath = [at, ...e.path.slice(1)];
-        this.wakes.add(wakePath, foe ? 0.75 : (beamKind === 'lance' ? 0.42 : beamKind === 'arc' ? 0.24 : 0.3 + 0.32 * e.power), 0.55 + 0.45 * e.power, beamKind === 'lance' ? true : foe, beamKind === 'arc' ? 0.85 : beamKind === 'lance' ? 1.4 : 2.6);
+        this.wakes.add(wakePath, foe ? 0.62 : (beamKind === 'lance' ? 0.32 : beamKind === 'arc' ? 0.18 : 0.26 + 0.24 * e.power), 0.55 + 0.45 * e.power, beamKind === 'lance' ? true : foe, beamKind === 'arc' ? 0.55 : beamKind === 'lance' ? 0.85 : 1.7);
         if (beamKind === 'arc' && wakePath.length >= 2) {
           this.ribbons.add(wakePath, wakePath.length, this.camera.position, [0.95, 2.2, 4.5], () => [0.22, 1.4]);
         } else if (beamKind === 'lance' && wakePath.length >= 2) {
-          this.ribbons.add(wakePath, wakePath.length, this.camera.position, [4.2, 2.2, 0.75], () => [0.28, 1.5]);
+          this.ribbons.add(wakePath, wakePath.length, this.camera.position, [4.2, 2.2, 0.75], () => [0.24, 1.45]);
         }
-        this.flashes.add(at, out, big * (beamKind === 'rail' ? 2.2 : 1.3), 0.06, 0.6, from); this.flashes.add(at, v2.copy(out).negate(), big * 0.7, 0.05, 0.35, from);
-        for (let k = 0; k < (beamKind === 'rail' ? 7 : 3); k++) this.puffs.add(v.copy(at).addScaledVector(out, big * k * 0.22), { to: big * (0.3 + Math.random() * 0.34), from: 0.2, life: 0.9 + Math.random() * 1.2, vel: v2.randomDirection().multiplyScalar(9).addScaledVector(from, 0.95).addScaledVector(out, 20), drag: 2.4, pale: 0.4, thick: 0.42, hot: 0.85 });
-        E.burst(at, beamKind === 'rail' ? 50 : 24, 150, 0.35, HOT, { dir: out, cone: 0.16, vel: from }); E.burst(at, 20, 60, 0.7, HOT, { vel: from });
-        this.light(at, beamKind === 'lance' ? [1.6, 0.9, 0.35] : [0.7, 1.05, 1.65], foe ? 2600 : 460, 0.12);
+        this.flashes.add(at, out, big * (beamKind === 'rail' ? 1.8 : 1.1), 0.055, 0.55, from); this.flashes.add(at, v2.copy(out).negate(), big * 0.55, 0.04, 0.3, from);
+        if (beamKind === 'rail') this.puffs.add(v.copy(at).addScaledVector(out, big * 0.3), { to: big * 0.26, from: 0.12, life: 0.42, vel: v2.copy(from).multiplyScalar(0.95).addScaledVector(out, 22), drag: 2.8, pale: 0.5, thick: 0.15, hot: 0.65 });
+        E.burst(at, beamKind === 'rail' ? 32 : 16, 145, 0.3, HOT, { dir: out, cone: 0.16, vel: from });
+        this.light(at, beamKind === 'lance' ? [1.6, 0.9, 0.35] : [0.7, 1.05, 1.65], foe ? 2200 : 420, 0.11);
         return;
       }
       case 'mineLaunch': {
-        // Thrown out cold by gas; its own motor would give it away.
-        const out = v3.copy(w.fwd).clone(), own = e.owner === 0, from = own ? me.vel : w.enemies.find((x) => x.id === e.owner)?.vel ?? ZERO, s = own ? 1 : 1.5;
-        for (let k = 0; k < 9; k++) this.puffs.add(e.pos, { to: s * (0.8 + Math.random() * 1.1), from: 0.3, life: 1 + Math.random() * 1.2, vel: v.randomDirection().multiplyScalar(9).add(from).addScaledVector(out, own ? 10 + k * 3 : 0), drag: 2, pale: 1, thick: 0.6 });
-        E.burst(e.pos, 12, 26, 0.4, HOT, { vel: from });
+        const out = v3.copy(w.fwd).clone(), own = e.owner === 0, from = own ? me.vel : w.enemies.find((x) => x.id === e.owner)?.vel ?? ZERO, s = own ? 0.8 : 1.2;
+        for (let k = 0; k < 2; k++) this.puffs.add(e.pos, { to: s * 0.55, from: 0.18, life: 0.45, vel: v.randomDirection().multiplyScalar(6).add(from).addScaledVector(out, own ? 12 : 0), drag: 2.5, pale: 0.85, thick: 0.18 });
+        E.burst(e.pos, 10, 24, 0.35, HOT, { vel: from });
         if (own) { const i = this.mountOf(w, e.pos); this.knock[i] = 0.8; this.cabin.fired(i); this.jolt.z += 0.3; this.kick(0.3); }
         return;
       }
@@ -835,34 +835,18 @@ export class OpenView extends View {
       if (!g && (built++ > 0 || p.pos.distanceTo(v.copy(this.camera.position).add(w.origin)) > 1950 * KM)) { built--; continue; }
       if (!g) { this.worldMeshes.set(p, (g = p.kind === 'giant' ? this.makeGiant(p) : this.makeMoon(p))); this.scene.add(g); }
       g.position.copy(p.pos).sub(w.origin);
-      // True direction to the dying star, plus a bold side offset so planets show a monumental half-lit crescent (like 03-planet.jpg).
+      // 100% TRUE astronomical light direction from the dying star/supernova — planets, rings, shadows, and sky share ONE real light source!
       const trueStar = (g.userData.star as THREE.Vector3).copy(w.star).sub(p.pos).normalize();
-      const sun = (g.userData.sun as THREE.Vector3).copy(trueStar);
-      sun.addScaledVector(v.set(p.seed % 2 ? 0.78 : -0.78, 0.52, 0).addScaledVector(sun, -v.dot(sun)).normalize(), 1.38).normalize();
-      // Choreographed animated shock-wavefront engulfment:
-      // scorch ramps precursor heat; engulf sweeps a blinding circular fire-ring from star-facing pole -> far pole!
+      (g.userData.sun as THREE.Vector3).copy(trueStar);
+      // Clean physically grounded engulfment: scorch heats the star-facing atmosphere, engulf chars the swept crust as the real volumetric supernova wall passes over it.
       const gap = w.gapAt(p.pos);
-      const scorch = THREE.MathUtils.clamp(1 - gap / (p.radius * 5.0), 0, 1.4);
-      const engulf = THREE.MathUtils.clamp(1 - smooth(-p.radius * 1.15, p.radius * 2.15, gap), 0, 1);
+      const scorch = THREE.MathUtils.clamp(1 - gap / (p.radius * 4.5), 0, 1.2);
+      const engulf = THREE.MathUtils.clamp(1 - smooth(-p.radius * 1.1, p.radius * 1.4, gap), 0, 1);
       (g.userData.scorch as { value: number }).value = scorch;
       (g.userData.engulf as { value: number }).value = engulf;
-      // Align the dark leeward umbra corridor and the expanding radial Mach shockwave ring with the supernova front!
       const awayStar = v2.copy(trueStar).negate();
       const umbra = g.userData.umbra as THREE.Mesh | undefined;
       if (umbra) umbra.quaternion.setFromUnitVectors(v.set(0, 0, 1), awayStar);
-      const shockRing = g.userData.shockRing as THREE.Mesh | undefined;
-      if (shockRing) {
-        const ringT = THREE.MathUtils.clamp((engulf - 0.12) / 0.72, 0, 1);
-        shockRing.visible = ringT > 0.005 && ringT < 0.995;
-        if (shockRing.visible) {
-          shockRing.quaternion.setFromUnitVectors(v.set(0, 0, 1), awayStar);
-          // Thin luminous diffraction shock-ring expanding outward from the planet's limb as the supernova hits!
-          const rad = 1.02 + Math.pow(ringT, 0.75) * 2.4;
-          shockRing.scale.setScalar(p.radius * rad);
-          // Shift slightly downwind along the advancing blast wave.
-          shockRing.position.copy(awayStar).multiplyScalar(p.radius * (ringT * 1.15 - 0.35));
-        }
-      }
       // Spawn crisp incandescent ember streams peeling off the racing shock-ring rim!
       if (scorch > 0.25 && g.position.length() < p.radius * 8) {
         const rate = engulf > 0.05 ? 0.55 : 0.18;
@@ -898,6 +882,61 @@ export class OpenView extends View {
     // Kept well past the point of use, so flying to and fro across a border doesn't make them twice.
     for (const [p, g] of this.worldMeshes) if (!w.planets.includes(p)) { g.visible = false; if (this.worldMeshes.size > 16) { retire(g); this.worldMeshes.delete(p); } }
     this.syncPhenomena(w);
+    this.syncRingBoulders(w);
+  }
+
+  /** Real 3D physical ice & silicate boulders streamed right inside the nearest ringed planet's tilted equatorial plane! */
+  private ringBoulders: THREE.InstancedMesh | null = null;
+  private syncRingBoulders(w: OpenWorld) {
+    const absCam = v.copy(this.camera.position).add(w.origin);
+    let near: Planet | null = null, bestD = Infinity;
+    for (const p of w.planets) {
+      if (!p.ring || p.gone) continue;
+      const d = p.pos.distanceTo(absCam);
+      if (d < p.radius * 3.8 && d < bestD) { bestD = d; near = p; }
+    }
+    if (!near) { if (this.ringBoulders) this.ringBoulders.visible = false; return; }
+    const COUNT = 260;
+    if (!this.ringBoulders) {
+      const chip = this.chip.clone();
+      const sizes = new Float32Array(COUNT), seeds = new Float32Array(COUNT), spins = new Float32Array(COUNT * 4);
+      for (let i = 0; i < COUNT; i++) {
+        sizes[i] = 1.2 + Math.pow((i * 0.6180339) % 1, 2.4) * 14.0;
+        seeds[i] = (i * 0.381966) % 1;
+        q.setFromEuler(new THREE.Euler(i * 1.3, i * 2.1, i * 0.7)).toArray(spins, i * 4);
+      }
+      chip.setAttribute('size', new THREE.InstancedBufferAttribute(sizes, 1));
+      chip.setAttribute('seed', new THREE.InstancedBufferAttribute(seeds, 1));
+      chip.setAttribute('spin', new THREE.InstancedBufferAttribute(spins, 4));
+      this.ringBoulders = new THREE.InstancedMesh(chip, this.batches[0][1].mesh.material, COUNT);
+      this.ringBoulders.frustumCulled = false;
+      this.scene.add(this.ringBoulders);
+    }
+    this.ringBoulders.visible = true;
+    const tilt = new THREE.Quaternion().setFromEuler(new THREE.Euler(near.tilt[0], near.tilt[1], near.tilt[2]));
+    const un = tilt.clone().invert();
+    const relCam = v2.copy(absCam).sub(near.pos).applyQuaternion(un);
+    const camR = Math.hypot(relCam.x, relCam.z);
+    const camAng = Math.atan2(relCam.z, relCam.x);
+    const inner = near.radius * 1.24, outer = near.radius * 2.46;
+    const bandR = THREE.MathUtils.clamp(camR, inner + 350, outer - 350);
+    const pRel = v3.copy(near.pos).sub(w.origin);
+    for (let i = 0; i < COUNT; i++) {
+      // Deterministic icy ring boulders populating the local ring plane around the pilot!
+      const h1 = ((Math.sin(i * 127.1 + near.seed) * 43758.5453) % 1 + 1) % 1;
+      const h2 = ((Math.sin(i * 269.5 + near.seed * 1.7) * 43758.5453) % 1 + 1) % 1;
+      const h3 = ((Math.sin(i * 419.2 + near.seed * 0.3) * 43758.5453) % 1 + 1) % 1;
+      const dr = (h1 - 0.5) * 4600;
+      const rPos = THREE.MathUtils.clamp(bandR + dr, inner, outer);
+      const dAng = (h2 - 0.5) * (5200 / Math.max(1000, rPos));
+      const a = camAng + dAng;
+      const yOff = (h3 - 0.5) * 260;
+      const sz = 1.6 + Math.pow(h1 * h2, 1.8) * 22;
+      v.set(Math.cos(a) * rPos, yOff, Math.sin(a) * rPos).applyQuaternion(tilt).add(pRel);
+      q.setFromEuler(new THREE.Euler(h1 * 6.28, h2 * 6.28, h3 * 6.28));
+      this.ringBoulders.setMatrixAt(i, m4.compose(v, q, v2.setScalar(sz)));
+    }
+    this.ringBoulders.instanceMatrix.needsUpdate = true;
   }
 
   /** Tapered volumetric cone with narrow apex at z=0 (origin) fanning smoothly outward to z=1! */
@@ -908,7 +947,7 @@ export class OpenView extends View {
     return g;
   })();
 
-  /** Render active comets (craggy nucleus + glowing coma + wispy star-aligned ion & dust tails) and rotating pulsar beacons. */
+  /** Render grounded physical comets (normal-lit icy nucleus + subtle soft coma + gossamer translucent tails), pulsar beacons, and the Forge-built Heliopause Escape Gate megastructure. */
   private syncPhenomena(w: OpenWorld) {
     for (const cm of w.comets) {
       let g = this.cometMeshes.get(cm);
@@ -916,34 +955,40 @@ export class OpenView extends View {
         g = new THREE.Group();
         const nucMat = new THREE.MeshBasicNodeMaterial();
         const nn = normalize(positionGeometry);
-        const grit = texture3D(this.gas.noise, nn.mul(2.4), 0).x;
-        const sunL = nn.dot(normalize(cm.pos.clone().sub(w.star).negate())).clamp(0, 1);
-        nucMat.colorNode = vec3(0.32, 0.36, 0.42).mul(grit.mul(0.55).add(0.45)).mul(sunL.mul(0.85).add(0.06));
+        const grit = texture3D(this.gas.noise, nn.mul(3.4), 0);
+        const fac = texture3D(this.gas.facets, nn.mul(4.5), 0);
+        const relief = normalize(normalGeometry.add(fac.xyz.sub(0.5).mul(0.55)));
+        const toStar = normalize(cm.pos.clone().sub(w.star).negate());
+        const sunL = smoothstep(-0.08, 0.72, dot(relief, toStar));
+        const spec = dot(relief, toStar).clamp(0, 1).pow(12.0).mul(0.28);
+        const iceCol = mix(vec3(0.16, 0.17, 0.19), vec3(0.58, 0.62, 0.68), grit.x);
+        // Sunlit ice face with dark craggy shadowed hemisphere & faint blue starlight bounce!
+        nucMat.colorNode = iceCol.mul(sunL.mul(0.95).add(0.025)).add(vec3(0.75, 0.88, 1.0).mul(spec));
         const nuc = new THREE.Mesh(this.chip, nucMat);
         nuc.scale.setScalar(cm.radius);
-        // Soft volumetric coma halo wrapped around the icy nucleus
+        // Subtle soft volumetric sublimation coma — fades gently with no hard spherical bubble edge!
         const comaMat = new THREE.MeshBasicNodeMaterial({ transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.BackSide });
-        const comaRim = normalize(cameraPosition.sub(positionWorld)).dot(normalWorld).abs().pow(2.6);
-        comaMat.colorNode = vec3(0.55, 0.85, 1.15).mul(comaRim).mul(0.65);
+        const comaRim = normalize(cameraPosition.sub(positionWorld)).dot(normalWorld).abs().pow(5.5);
+        comaMat.colorNode = vec3(0.45, 0.72, 0.96).mul(comaRim).mul(0.26);
         const coma = new THREE.Mesh(this.globe, comaMat);
-        coma.scale.setScalar(cm.radius * 2.4);
+        coma.scale.setScalar(cm.radius * 2.1);
         const makeTail = (col: [number, number, number], width: number, len: number, gain: number) => {
           const mat = new THREE.MeshBasicNodeMaterial({ transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
-          // With rotateX(-PI/2), uv.y = 1 is the apex at the nucleus and uv.y = 0 is the wide tail tip!
           const distFrac = float(1).sub(uv().y); // 0 at nucleus -> 1 at tail end
           const ndv = normalize(cameraPosition.sub(positionWorld)).dot(normalWorld).abs();
-          const softEdge = ndv.pow(3.2); // Feathers cleanly to 0 at edges -> ZERO hard geometric cone borders!
-          const wisp = texture3D(this.gas.noise, vec3(uv().x.mul(3.0), distFrac.mul(2.8).sub(time.mul(0.06)), float((cm.seed % 17) * 0.11)), 0);
-          const streaks = wisp.z.mul(0.65).add(wisp.y.mul(0.35)).pow(1.4).mul(1.35).add(0.18);
-          const fade = smoothstep(0.0, 0.08, distFrac).mul(smoothstep(1.0, 0.04, distFrac).pow(1.45));
+          const softEdge = ndv.pow(4.6); // Ultra-feathered volumetric edge — zero hard geometric cone lines!
+          const wisp = texture3D(this.gas.noise, vec3(uv().x.mul(2.4), distFrac.mul(2.2).sub(time.mul(0.04)), float((cm.seed % 17) * 0.11)), 0);
+          const streaks = wisp.z.mul(0.6).add(wisp.y.mul(0.4)).pow(1.6).mul(1.15).add(0.12);
+          const fade = smoothstep(0.0, 0.16, distFrac).mul(smoothstep(1.0, 0.08, distFrac).pow(1.85));
           mat.colorNode = vec3(col[0], col[1], col[2]).mul(softEdge).mul(fade).mul(streaks).mul(gain);
           const m = new THREE.Mesh(this.tailGeo, mat);
           m.scale.set(width, width, len);
           m.frustumCulled = false; m.renderOrder = 2;
           return m;
         };
-        const ionTail = makeTail([0.42, 0.78, 1.25], cm.radius * 2.4, cm.tailLen, 0.48);
-        const dustTail = makeTail([0.85, 0.72, 0.56], cm.radius * 5.2, cm.tailLen * 0.76, 0.28);
+        // Delicate translucent space-dust & ionized-gas plumes (never opaque spotlight beams!)
+        const ionTail = makeTail([0.38, 0.72, 1.15], cm.radius * 2.8, cm.tailLen, 0.21);
+        const dustTail = makeTail([0.82, 0.68, 0.52], cm.radius * 6.2, cm.tailLen * 0.78, 0.13);
         const awayStar = cm.pos.clone().sub(w.star).normalize();
         ionTail.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), awayStar);
         const dustDir = awayStar.clone().multiplyScalar(0.80).addScaledVector(cm.velDir, -0.38).normalize();
@@ -962,18 +1007,18 @@ export class OpenView extends View {
       if (!g) {
         g = new THREE.Group();
         const core = new THREE.Mesh(this.globe, new THREE.MeshBasicNodeMaterial({ color: 0xd8f4ff }));
-        core.scale.setScalar(16);
+        core.scale.setScalar(14);
         const haloMat = new THREE.MeshBasicNodeMaterial({ transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.BackSide });
-        haloMat.colorNode = vec3(0.45, 0.85, 1.35).mul(normalize(cameraPosition.sub(positionWorld)).dot(normalWorld).abs().pow(3.0)).mul(0.85);
-        const halo = new THREE.Mesh(this.globe, haloMat); halo.scale.setScalar(62);
+        haloMat.colorNode = vec3(0.45, 0.85, 1.35).mul(normalize(cameraPosition.sub(positionWorld)).dot(normalWorld).abs().pow(4.2)).mul(0.55);
+        const halo = new THREE.Mesh(this.globe, haloMat); halo.scale.setScalar(56);
         const beamMat = new THREE.MeshBasicNodeMaterial({ transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
-        const distFrac = float(1).sub(uv().y); // 0 at beacon core -> 1 at beam tip
+        const distFrac = float(1).sub(uv().y);
         const ndv = normalize(cameraPosition.sub(positionWorld)).dot(normalWorld).abs();
         const pulse = texture3D(this.gas.noise, vec3(uv().x.mul(2.0), distFrac.mul(4.0).sub(time.mul(0.65)), 0.3), 0).z;
-        const fade = smoothstep(0.0, 0.04, distFrac).mul(smoothstep(1.0, 0.06, distFrac).pow(1.4));
-        beamMat.colorNode = vec3(0.38, 0.78, 1.38).mul(ndv.pow(3.4)).mul(fade).mul(pulse.mul(0.75).add(0.45)).mul(0.62);
-        const b1 = new THREE.Mesh(this.tailGeo, beamMat); b1.scale.set(165, 165, bc.reach); b1.frustumCulled = false;
-        const b2 = new THREE.Mesh(this.tailGeo, beamMat); b2.scale.set(165, 165, bc.reach); b2.rotation.y = Math.PI; b2.frustumCulled = false;
+        const fade = smoothstep(0.0, 0.04, distFrac).mul(smoothstep(1.0, 0.06, distFrac).pow(1.6));
+        beamMat.colorNode = vec3(0.38, 0.78, 1.38).mul(ndv.pow(4.0)).mul(fade).mul(pulse.mul(0.75).add(0.45)).mul(0.38);
+        const b1 = new THREE.Mesh(this.tailGeo, beamMat); b1.scale.set(145, 145, bc.reach); b1.frustumCulled = false;
+        const b2 = new THREE.Mesh(this.tailGeo, beamMat); b2.scale.set(145, 145, bc.reach); b2.rotation.y = Math.PI; b2.frustumCulled = false;
         const spinGrp = new THREE.Group();
         spinGrp.add(b1, b2);
         g.userData.spin = spinGrp;
@@ -993,29 +1038,80 @@ export class OpenView extends View {
       }
     }
     for (const [bc, g] of this.beaconMeshes) if (!w.beacons.includes(bc)) g.visible = false;
-    // Monumental Heliopause Escape Gate at the outer rim of the star system!
+    // Forge-built Monumental 12-Pylon Heliopause Escape Gate Megastructure (real industrial trusses, armor blocks, & subtle warp-horizon shimmer — ZERO toy donuts!)
     if (!this.escapeGateMesh) {
-      const eg = new THREE.Group();
-      const outer = new THREE.Mesh(new THREE.TorusGeometry(w.space.escapeGate.radius, 11, 16, 72), this.hardware);
-      const inner = new THREE.Mesh(new THREE.TorusGeometry(w.space.escapeGate.radius * 0.78, 5, 12, 64), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.85, 2.2, 2.8) }));
-      const portal = new THREE.Mesh(
-        new THREE.CircleGeometry(w.space.escapeGate.radius * 0.76, 64),
-        new THREE.MeshBasicMaterial({ color: new THREE.Color(0.28, 0.88, 1.25), transparent: true, opacity: 0.34, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }),
-      );
-      const away = w.star.clone().negate().normalize();
-      eg.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), away);
-      eg.userData.inner = inner;
-      eg.add(outer, inner, portal);
-      this.scene.add(eg);
-      this.escapeGateMesh = eg;
+      this.escapeGateMesh = this.makeEscapeGate(w.space.escapeGate.radius, w.star);
+      this.scene.add(this.escapeGateMesh);
     }
     this.escapeGateMesh.position.copy(w.space.escapeGate.pos).sub(w.origin);
     this.escapeGateMesh.visible = this.escapeGateMesh.position.length() < 2600 * KM;
     if (this.escapeGateMesh.visible) {
-      (this.escapeGateMesh.userData.inner as THREE.Mesh).rotation.z = w.time * 0.45;
+      (this.escapeGateMesh.userData.spinRing as THREE.Object3D).rotation.z = w.time * 0.18;
     }
   }
   private escapeGateMesh: THREE.Group | null = null;
+
+  /** Build a genuine forged industrial megastructure for the Heliopause Escape Gate! */
+  private makeEscapeGate(R: number, star: THREE.Vector3): THREE.Group {
+    const eg = new THREE.Group();
+    const f = new Forge(701);
+    const hull = { c: [0.068, 0.074, 0.084] as [number, number, number], metal: 0.78, rough: 0.52, layer: 1 };
+    const dark = { c: [0.032, 0.035, 0.040] as [number, number, number], metal: 0.82, rough: 0.60, layer: 0 };
+    const acc = { c: [0.16, 0.13, 0.09] as [number, number, number], metal: 0.45, rough: 0.58, layer: 6 };
+    const iceLamp = { c: [0.35, 0.82, 1.15] as [number, number, number], metal: 0, rough: 0.4, layer: 3, glow: 1 };
+    const amberLamp = { c: [0.95, 0.48, 0.12] as [number, number, number], metal: 0, rough: 0.4, layer: 3, glow: 1 };
+    const N = 12;
+    for (let i = 0; i < N; i++) {
+      const a0 = (i / N) * Math.PI * 2, a1 = ((i + 1) / N) * Math.PI * 2;
+      const p0 = vec(Math.cos(a0) * R, Math.sin(a0) * R, 0);
+      const p1 = vec(Math.cos(a1) * R, Math.sin(a1) * R, 0);
+      // Heavy outer box-girder truss connecting adjacent pylons
+      f.truss(p0.clone().setZ(-14), p1.clone().setZ(-14), 8.5, dark, { bar: 1.4 });
+      f.truss(p0.clone().setZ(14), p1.clone().setZ(14), 8.5, dark, { bar: 1.4 });
+      const major = i % 3 === 0;
+      const rot = new THREE.Quaternion().setFromAxisAngle(vec(0, 0, 1), a0);
+      f.at(p0, rot, () => {
+        // Armored radial pylon housing + inner field-projector claw + outer radiator fin
+        f.box(vec(major ? 14 : 6, 0, 0), vec(major ? 46 : 24, major ? 28 : 18, major ? 52 : 34), major ? hull : dark, 1.4);
+        f.box(vec(-16, 0, 0), vec(18, 12, 22), acc, 0.9);
+        f.box(vec(-26, 0, 0), vec(4, 5, 16), iceLamp, 0.3);
+        f.box(vec(major ? 38 : 20, 0, major ? 22 : 14), vec(4, 4, 4), amberLamp, 0.2);
+        if (major) {
+          f.truss(vec(36, 0, 0), vec(92, 0, 0), 9, dark, { bar: 1.2 });
+          f.box(vec(96, 0, 0), vec(14, 34, 24), hull, 1.0);
+        }
+      });
+    }
+    const frameMesh = new THREE.Mesh(toGeometry(f.done()), this.hardware);
+    frameMesh.castShadow = frameMesh.receiveShadow = true;
+    eg.add(frameMesh);
+
+    // Subtle counter-rotating inner stabilization vane ring
+    const sf = new Forge(709);
+    const rIn = R * 0.86;
+    for (let i = 0; i < 24; i++) {
+      const a0 = (i / 24) * Math.PI * 2, a1 = ((i + 1) / 24) * Math.PI * 2;
+      sf.tube(vec(Math.cos(a0) * rIn, Math.sin(a0) * rIn, 0), vec(Math.cos(a1) * rIn, Math.sin(a1) * rIn, 0), 2.4, 2.4, 8, dark);
+      if (i % 4 === 0) sf.box(vec(Math.cos(a0) * (rIn - 5), Math.sin(a0) * (rIn - 5), 0), vec(6, 6, 10), iceLamp, 0.4);
+    }
+    const spinRing = new THREE.Mesh(toGeometry(sf.done()), this.hardware);
+    eg.add(spinRing);
+    eg.userData.spinRing = spinRing;
+
+    // Ultra-subtle translucent fold-field rim shimmer (open deep space & stars visible straight through the center — NO opaque blue disc!)
+    const fieldMat = new THREE.MeshBasicNodeMaterial({ transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+    const uvPos = uv().mul(2).sub(1), rad = length(uvPos);
+    const rimArc = smoothstep(0.80, 0.97, rad).mul(smoothstep(1.0, 0.97, rad));
+    const swirlN = texture3D(this.gas.noise, vec3(uvPos.mul(2.8), time.mul(0.06)), 0).z;
+    fieldMat.colorNode = vec3(0.28, 0.68, 1.05).mul(rimArc.mul(0.26).add(swirlN.pow(4.2).mul(0.04).mul(smoothstep(1.0, 0.45, rad))));
+    const portal = new THREE.Mesh(new THREE.CircleGeometry(R * 0.85, 72), fieldMat);
+    portal.renderOrder = 2;
+    eg.add(portal);
+
+    const away = star.clone().negate().normalize();
+    eg.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), away);
+    return eg;
+  }
 
   private readonly globe = new THREE.SphereGeometry(1, 128, 96);
   private readonly chip = rockGeometry(1, 4);
@@ -1025,7 +1121,6 @@ export class OpenView extends View {
     g.translate(0, 0, 3.4);
     return g;
   })();
-  private readonly shockRingGeo = new THREE.RingGeometry(0.86, 1.0, 128, 1);
 
   /** Soft volumetric dark eclipse umbra shadow behind a planet — zero hard silhouette lines! */
   private makeUmbra(p: Planet, scorch: THREE.Node<'float'>, engulf: THREE.Node<'float'>): THREE.Mesh {
@@ -1048,123 +1143,139 @@ export class OpenView extends View {
     return mesh;
   }
 
-  /** Crisp luminous Mach diffraction shockwave ring expanding smoothly outward as the supernova slams into a world. */
-  private makeShockRing(p: Planet, engulf: THREE.Node<'float'>): THREE.Mesh {
-    const mat = new THREE.MeshBasicNodeMaterial({ transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
-    const r = length(positionGeometry.xy); // 0.86 .. 1.0
-    const wave = smoothstep(0.86, 0.965, r).mul(smoothstep(1.0, 0.972, r));
-    const grain = texture3D(this.gas.noise, vec3(positionGeometry.xy.mul(2.4), time.mul(0.18)).add(float((p.seed % 19) * 0.11)), 0).z;
-    const life = smoothstep(0.12, 0.24, engulf).mul(smoothstep(0.88, 0.42, engulf));
-    const col = mix(vec3(2.4, 1.1, 0.4), vec3(4.5, 3.6, 2.3), smoothstep(0.35, 0.9, wave.add(grain.mul(0.35))));
-    const seen = float(1).sub(perObject('hidden'));
-    mat.colorNode = col.mul(wave).mul(grain.mul(0.65).add(0.55)).mul(life).mul(1.35).mul(seen);
-    const mesh = new THREE.Mesh(this.shockRingGeo, mat);
-    mesh.renderOrder = 3;
-    mesh.frustumCulled = false;
-    mesh.visible = false;
-    mesh.userData = { hidden: 0 };
-    return mesh;
-  }
-
   private makeGiant(p: Planet): THREE.Group {
     const g = new THREE.Group(), sun = uniform(new THREE.Vector3(0, 0, 1)), star = uniform(new THREE.Vector3(0, 0, 1)), scorch = uniform(0), engulf = uniform(0), { noise, facets } = this.gas;
-    // Use the planet's astrophysical axial tilt directly so rings & coplanar equatorial moons share one exact plane!
     const tilt = new THREE.Quaternion().setFromEuler(new THREE.Euler(p.tilt[0], p.tilt[1], p.tilt[2])), un = tilt.clone().invert();
     g.userData.sun = sun.value; g.userData.star = star.value; g.userData.scorch = scorch; g.userData.engulf = engulf;
     const arch = p.archetype;
     const solid = arch === 'molten' || arch === 'barren' || arch === 'terrestrial';
     const k = float((p.seed % 97) / 97), mat = new THREE.MeshBasicNodeMaterial(), n = normalize(positionGeometry);
-    const swirl = texture3D(noise, n.mul(vec3(1.1, 2.8, 1.1)).add(k), 0);
-    const mid = texture3D(noise, n.mul(vec3(2.8, 7.6, 2.8)).add(swirl.xyz.mul(0.32)).add(k.add(0.4)), 0);
-    const fine = texture3D(noise, n.mul(vec3(7.5, 19.0, 7.5)).add(mid.xyz.mul(0.18)).add(k.add(0.71)), 0);
-    const warp = swirl.xyz.sub(0.5).mul(0.24);
-    const macroFac = texture3D(facets, n.mul(1.35).add(warp).add(k), 0);
-    const lat = n.y.add(swirl.y.sub(0.5).mul(0.085)).add(mid.y.sub(0.5).mul(0.038)).add(fine.y.sub(0.5).mul(0.014));
-    const band = texture3D(noise, vec3(0.31, lat.mul(1.65).add(k), 0.17), 0), thin = texture3D(noise, vec3(0.61, lat.mul(5.8).add(k), 0.47), 0);
-    // Archetype-accurate Cassini/NASA mineral palettes!
+    const swirl = texture3D(noise, n.mul(vec3(1.15, 2.7, 1.15)).add(k), 0);
+    const mid = texture3D(noise, n.mul(vec3(2.9, 7.4, 2.9)).add(swirl.xyz.mul(0.36)).add(k.add(0.4)), 0);
+    const fine = texture3D(noise, n.mul(vec3(7.8, 19.5, 7.8)).add(mid.xyz.mul(0.22)).add(k.add(0.71)), 0);
+    const warp = swirl.xyz.sub(0.5).mul(0.28);
+    const macroFac = texture3D(facets, n.mul(1.25).add(warp).add(k), 0);
+    const microFac = texture3D(facets, n.mul(5.2).add(k.add(0.29)), 0);
+    const lat = n.y.add(swirl.y.sub(0.5).mul(0.095)).add(mid.y.sub(0.5).mul(0.042)).add(fine.y.sub(0.5).mul(0.016));
+    const band = texture3D(noise, vec3(0.31, lat.mul(1.85).add(k), 0.17), 0), thin = texture3D(noise, vec3(0.61, lat.mul(6.4).add(k), 0.47), 0);
+    // Rich Cassini / Hubble astronomical palettes (warm Saturnian ochre/cream, Jovian sienna, Neptune cobalt, terrestrial slate-ocean!)
     const look = arch === 'iceGiant'
-      ? [[0.22, 0.30, 0.38], [0.54, 0.64, 0.72], [0.34, 0.44, 0.54]]
+      ? [[0.14, 0.28, 0.48], [0.46, 0.66, 0.82], [0.22, 0.42, 0.62]]
       : arch === 'molten'
-      ? [[0.09, 0.08, 0.085], [0.22, 0.18, 0.16], [0.34, 0.22, 0.14]]
+      ? [[0.08, 0.075, 0.08], [0.22, 0.19, 0.17], [0.30, 0.22, 0.16]]
       : arch === 'barren'
-      ? [[0.18, 0.17, 0.16], [0.46, 0.42, 0.38], [0.30, 0.24, 0.20]]
+      ? [[0.19, 0.17, 0.155], [0.48, 0.43, 0.37], [0.32, 0.25, 0.19]]
+      : arch === 'terrestrial'
+      ? [[0.09, 0.16, 0.25], [0.42, 0.36, 0.27], [0.26, 0.30, 0.24]]
       : WORLDS[p.seed % WORLDS.length];
     const [dark, pale, third] = look.map((c) => vec3(c[0], c[1], c[2]));
-    const gas = mix(mix(dark, pale, smoothstep(0.22, 0.74, band.y)), third, smoothstep(0.44, 0.82, thin.x).mul(0.72)).mul(mid.x.mul(0.38).add(0.74)).mul(fine.z.mul(0.28).add(0.84));
-    const land = texture3D(noise, n.mul(0.48).add(k), 0), rough = texture3D(noise, n.mul(1.95).add(k), 0), high = land.x.mul(0.58).add(rough.x.mul(0.32)).add(fine.x.mul(0.14));
-    const ground = mix(mix(dark.mul(0.48), dark, smoothstep(0.34, 0.5, high)), pale.mul(0.95), smoothstep(0.5, 0.68, high)).mul(rough.w.mul(0.72).add(0.54)).mul(fine.w.mul(0.42).add(0.74));
+    const polar = smoothstep(0.65, 0.98, n.y.abs());
+    const gas = mix(mix(mix(dark, pale, smoothstep(0.20, 0.78, band.y)), third, smoothstep(0.42, 0.84, thin.x).mul(0.68)), dark.mul(0.65).add(vec3(0.04, 0.06, 0.09)), polar.mul(0.55))
+      .mul(mid.x.mul(0.36).add(0.76)).mul(fine.z.mul(0.24).add(0.86));
+    const land = texture3D(noise, n.mul(0.52).add(k), 0), rough = texture3D(noise, n.mul(2.1).add(k), 0), high = land.x.mul(0.56).add(rough.x.mul(0.32)).add(fine.x.mul(0.14));
+    const ground = mix(mix(dark.mul(0.62), dark, smoothstep(0.36, 0.50, high)), pale.mul(0.96), smoothstep(0.50, 0.68, high)).mul(rough.w.mul(0.55).add(0.64)).mul(fine.w.mul(0.35).add(0.78));
     const cover = arch === 'terrestrial'
-      ? smoothstep(0.52, 0.75, texture3D(noise, n.mul(vec3(0.65, 1.0, 0.65)).add(k.add(0.23)), 0).z.mul(0.55).add(rough.y.mul(0.25)).add(fine.z.mul(0.28)))
+      ? smoothstep(0.54, 0.78, texture3D(noise, n.mul(vec3(0.65, 1.0, 0.65)).add(k.add(0.23)), 0).z.mul(0.55).add(rough.y.mul(0.25)).add(fine.z.mul(0.28)))
       : float(0);
-    const base = solid ? mix(ground, vec3(0.78, 0.78, 0.76), cover.mul(0.82)) : gas;
+    const base = solid ? mix(ground, vec3(0.84, 0.85, 0.86), cover.mul(0.78)) : gas;
+    const surfN = solid ? normalize(n.add(microFac.xyz.sub(0.5).mul(0.34)).add(macroFac.xyz.sub(0.5).mul(0.22))) : n;
     const turned = uniform(new THREE.Vector3()).onRenderUpdate(() => v3.copy(sun.value).applyQuaternion(un).clone() as never);
     const starLocal = uniform(new THREE.Vector3()).onRenderUpdate(() => v3.copy(star.value).applyQuaternion(un).clone() as never);
-    // Monumental crisp terminator: half in velvety shadow, delicate warm twilight edge.
-    const to = dot(n, turned), day = smoothstep(-0.02, 0.74, to).pow(1.25), dusk = smoothstep(-0.06, 0.04, to).mul(smoothstep(0.26, 0.03, to));
-    const rich = base.pow(1.42).mul(1.42);
-    const night = rich.mul(vec3(0.005, 0.007, 0.010));
-    // Tidally baked inner-belt molten worlds glow faintly through tectonic magma fissures even before the wave arrives!
-    const magmaFissure = arch === 'molten' ? smoothstep(0.11, 0.0, macroFac.w).mul(rough.z.mul(0.65).add(0.35)).mul(vec3(2.4, 0.85, 0.22)).mul(0.65) : vec3(0);
-    // ---- Clean, Astronomically Sharp Surface Incineration Wave (Zero Cartoon Vertex Bulge!) ----
+    const inner = 1.24 + (p.seed % 11) * 0.016, outer = Math.min(2.46, inner + 0.82 + (p.seed % 13) * 0.032);
+    // ---- True Concentric Saturnian Ring Shadow Cast Directly Onto the Planet's Clouds! ----
+    let ringShadow: THREE.Node<'float'> = float(1);
+    if (p.ring) {
+      const ty = turned.y.abs().max(0.012);
+      const tHit = n.y.negate().div(turned.y.sign().mul(ty));
+      const hitPos = n.add(turned.mul(tHit));
+      const rHit = length(hitPos.xz);
+      const hitBand = smoothstep(inner, inner + 0.04, rHit).mul(smoothstep(outer, outer - 0.08, rHit));
+      const hitGap = smoothstep(0.014, 0.048, rHit.sub(inner + (outer - inner) * 0.58).abs());
+      const hitCRing = mix(float(0.28), float(0.86), smoothstep(inner + 0.14, inner + 0.36, rHit));
+      const onLitSide = smoothstep(0.0, 0.06, tHit);
+      ringShadow = float(1).sub(hitBand.mul(hitGap.mul(0.88).add(0.12)).mul(hitCRing).mul(onLitSide).mul(0.86));
+    }
+    const to = dot(surfN, turned);
+    const day = smoothstep(-0.04, 0.72, to).pow(1.18).mul(ringShadow);
+    const dusk = smoothstep(-0.08, 0.04, to).mul(smoothstep(0.28, 0.02, to)).mul(ringShadow);
+    const sunTint = vec3(1.06, 0.98, 0.88);
+    const rich = base.pow(1.22).mul(1.24);
+    const night = rich.mul(vec3(0.016, 0.020, 0.028));
+    // Tidally baked molten worlds: deep dark volcanic basalt with SPARSE connected tectonic rift valleys (ZERO polka dots!)
+    const rift = smoothstep(0.042, 0.0, macroFac.w).mul(smoothstep(0.32, 0.68, land.x));
+    const magmaFissure = arch === 'molten' ? rift.mul(vec3(1.65, 0.42, 0.08)).mul(smoothstep(-0.35, 0.75, dot(n, starLocal)).mul(0.75).add(0.25)) : vec3(0);
+
+    // ---- Grounded Physical Engulfment: organic thermal limb heating + scorched crust as real volumetric gas sweeps over it ----
     const starCos = dot(n, starLocal);
-    const frontCos = mix(float(1.14), float(-1.20), engulf);
+    const frontCos = mix(float(1.12), float(-1.18), engulf);
     const waveWobble = swirl.x.sub(0.5).mul(0.14).add(mid.y.sub(0.5).mul(0.06));
     const dist = starCos.add(waveWobble).sub(frontCos);
-    const shockLip = dist.div(0.055).mul(dist.div(0.055)).negate().exp().mul(smoothstep(0.01, 0.14, engulf));
-    const swept = smoothstep(-0.04, 0.11, dist).mul(smoothstep(0.01, 0.12, engulf));
-    const afterglow = dist.max(0).mul(-2.4).exp();
+    const shockLip = dist.div(0.075).mul(dist.div(0.075)).negate().exp().mul(smoothstep(0.02, 0.18, engulf));
+    const swept = smoothstep(-0.05, 0.14, dist).mul(smoothstep(0.02, 0.16, engulf));
+    const afterglow = dist.max(0).mul(-3.2).exp();
 
-    const faceStar = smoothstep(0.05, 0.90, starCos);
-    const precursor = vec3(2.1, 0.95, 0.35).mul(faceStar.pow(2.0)).mul(smoothstep(0.15, 0.95, scorch)).mul(0.38);
-    const plasmaWake = smoothstep(0.22, 0.88, mid.z.mul(0.55).add(band.y.mul(0.45)).add(swirl.z.mul(0.30)));
-    const gasIgnite = mix(vec3(0.38, 0.09, 0.024), vec3(2.8, 1.55, 0.62), afterglow.mul(0.75).add(plasmaWake.mul(0.25))).mul(plasmaWake.mul(0.95).add(0.35)).mul(swept);
-    const rockLava = smoothstep(0.13, 0.0, macroFac.w).add(fine.z.pow(6.5).mul(0.45)).clamp(0, 1);
-    const rockIgnite = mix(vec3(0.04, 0.02, 0.018), vec3(3.6, 1.85, 0.58), rockLava.mul(0.75).add(afterglow.mul(0.5)).clamp(0, 1)).mul(swept);
-    const shockFire = vec3(4.2, 3.1, 1.85).mul(shockLip).mul(mid.z.mul(0.45).add(0.75));
-    const untouched = rich.mul(day.mul(0.74)).add(night).add(magmaFissure).add(vec3(0.72, 0.30, 0.12).mul(dusk).mul(0.20));
-    const rimCol = mix(arch === 'iceGiant' ? vec3(0.54, 0.74, 0.92) : vec3(0.60, 0.66, 0.76), vec3(3.0, 2.05, 1.15), smoothstep(0.12, 0.88, scorch));
-    const rimLight = rimCol.mul(limb(3.8)).mul(day.add(faceStar.mul(scorch)).clamp(0, 1.4)).mul(0.40);
-    mat.colorNode = mix(untouched, solid ? rockIgnite : gasIgnite, swept.mul(0.88)).add(precursor).add(shockFire).add(rimLight);
+    const faceStar = smoothstep(0.05, 0.92, starCos);
+    const precursor = vec3(1.5, 0.68, 0.24).mul(faceStar.pow(2.4)).mul(smoothstep(0.22, 0.95, scorch)).mul(0.26);
+    const plasmaWake = smoothstep(0.26, 0.86, mid.z.mul(0.55).add(band.y.mul(0.45)));
+    const gasIgnite = mix(vec3(0.18, 0.05, 0.018), vec3(1.75, 0.88, 0.34), afterglow.mul(0.7).add(plasmaWake.mul(0.25))).mul(swept);
+    const rockLava = smoothstep(0.06, 0.0, macroFac.w).clamp(0, 1);
+    const rockIgnite = mix(vec3(0.025, 0.018, 0.016), vec3(2.0, 0.82, 0.22), rockLava.mul(0.68).add(afterglow.mul(0.35)).clamp(0, 1)).mul(swept);
+    const shockFire = vec3(2.6, 1.65, 0.82).mul(shockLip).mul(mid.z.mul(0.45).add(0.65)).mul(0.62);
+    const untouched = rich.mul(sunTint).mul(day.mul(0.84)).add(night).add(magmaFissure).add(vec3(0.82, 0.36, 0.14).mul(dusk).mul(0.24));
+    const rayCol = arch === 'iceGiant' ? vec3(0.45, 0.72, 0.96) : arch === 'terrestrial' ? vec3(0.42, 0.68, 0.98) : vec3(0.76, 0.68, 0.56);
+    const rimCol = mix(rayCol, vec3(2.2, 1.3, 0.62), smoothstep(0.20, 0.90, scorch));
+    const rimLight = rimCol.mul(limb(4.2)).mul(day.mul(0.85).add(0.08).add(faceStar.mul(scorch).mul(0.5)).clamp(0, 1.3)).mul(solid && arch !== 'terrestrial' ? 0.22 : 0.42);
+    mat.colorNode = mix(untouched, solid ? rockIgnite : gasIgnite, swept.mul(0.86)).add(precursor).add(shockFire).add(rimLight);
     const seen = float(1).sub(perObject('hidden'));
     mat.transparent = false; mat.opacityNode = seen;
     const ball = new THREE.Mesh(this.globe, mat);
     ball.userData = { solid: true, hidden: 0 };
     ball.quaternion.copy(tilt); ball.scale.set(1, solid ? 0.99 : 0.94, 1).multiplyScalar(p.radius);
     g.userData.ball = ball;
-    // Clean razor-thin atmospheric limb + searing golden eclipse corona when the supernova hits!
     const air = new THREE.MeshBasicNodeMaterial({ transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.BackSide });
     const lip = normalize(cameraPosition.sub(positionWorld)).dot(normalWorld).abs();
-    const normalGlow = (arch === 'iceGiant' ? vec3(0.46, 0.70, 0.92) : vec3(0.55, 0.62, 0.72)).mul(smoothstep(0, 0.32, lip).pow(2.4)).mul(smoothstep(-0.2, 0.55, to)).mul(solid && arch !== 'terrestrial' ? 0.18 : 0.45);
-    const bowGlow = vec3(3.4, 2.15, 1.1).mul(smoothstep(0, 0.50, lip).pow(2.2)).mul(smoothstep(-0.15, 0.80, starCos)).mul(smoothstep(0.08, 0.95, scorch).add(engulf.mul(0.45))).mul(1.65);
+    const normalGlow = rayCol.mul(smoothstep(0, 0.34, lip).pow(2.8)).mul(smoothstep(-0.18, 0.55, to)).mul(solid && arch !== 'terrestrial' ? 0.10 : 0.36);
+    const bowGlow = vec3(2.4, 1.35, 0.58).mul(smoothstep(0, 0.48, lip).pow(2.6)).mul(smoothstep(-0.1, 0.80, starCos)).mul(smoothstep(0.18, 0.95, scorch)).mul(0.85);
     air.colorNode = normalGlow.add(bowGlow).mul(seen).mul(float(1).sub(engulf.mul(0.75)));
     const shell = new THREE.Mesh(this.globe, air);
-    shell.quaternion.copy(tilt); shell.scale.set(1, solid ? 0.99 : 0.94, 1).multiplyScalar(p.radius * 1.036);
+    shell.quaternion.copy(tilt); shell.scale.set(1, solid ? 0.99 : 0.94, 1).multiplyScalar(p.radius * 1.032);
     g.add(shell);
     const umbra = this.makeUmbra(p, scorch, engulf);
     g.add(umbra); g.userData.umbra = umbra;
-    const shockRing = this.makeShockRing(p, engulf);
-    g.add(shockRing); g.userData.shockRing = shockRing;
-    // Pure, razor-crisp Cassini concentric rings (translucent inner C-ring -> dense B/A rings, Cassini + Encke gaps, ZERO black blotches!)
-    const inner = 1.24 + (p.seed % 11) * 0.016, outer = Math.min(2.46, inner + 0.82 + (p.seed % 13) * 0.032);
+
+    // ---- Photorealistic Translucent Particulate Ice/Dust Rings (Zero Plastic Vinyl Look!) ----
     const ringMat = new THREE.MeshBasicNodeMaterial({ transparent: true, side: THREE.DoubleSide, depthWrite: false });
     const at = positionGeometry.xy.div(p.radius), r = length(at);
-    const g1 = texture3D(noise, vec3(r.mul(3.8), k, 0.2), 0).x, g2 = texture3D(noise, vec3(r.mul(14.5), 0.6, k), 0).y, g3 = texture3D(noise, vec3(r.mul(38.0), k, 0.8), 0).z;
-    const grain = g1.mul(0.40).add(g2.mul(0.36)).add(g3.mul(0.24));
-    const cRing = mix(float(0.34), float(1.0), smoothstep(inner + 0.12, inner + 0.34, r));
-    const gap1 = smoothstep(0.013, 0.048, r.sub(inner + (outer - inner) * 0.58).abs());
-    const gap2 = smoothstep(0.007, 0.022, r.sub(inner + (outer - inner) * 0.83).abs());
+    const g1 = texture3D(noise, vec3(r.mul(4.5), k, 0.2), 0).x;
+    const g2 = texture3D(noise, vec3(r.mul(19.0), 0.6, k), 0).y;
+    const g3 = texture3D(noise, vec3(r.mul(62.0), k, 0.8), 0).z;
+    const dustClump = texture3D(noise, vec3(at.mul(14.0), k.add(0.35)), 0).x;
+    const iceSparkle = texture3D(noise, vec3(at.mul(68.0), k.add(0.72)), 0).z;
+    const grain = g1.mul(0.34).add(g2.mul(0.34)).add(g3.mul(0.20)).add(dustClump.mul(0.12));
+    const cRing = mix(float(0.20), float(1.0), smoothstep(inner + 0.14, inner + 0.38, r));
+    const aRing = mix(float(1.0), float(0.68), smoothstep(inner + (outer - inner) * 0.62, outer - 0.12, r));
+    const gap1 = smoothstep(0.012, 0.048, r.sub(inner + (outer - inner) * 0.58).abs());
+    const gap2 = smoothstep(0.006, 0.020, r.sub(inner + (outer - inner) * 0.83).abs());
     const pos = vec3(at.x, 0, at.y.negate());
-    const lightDir = normalize(mix(turned, starLocal, smoothstep(0.15, 0.80, scorch)));
-    const along = dot(pos, lightDir), miss = length(pos.sub(lightDir.mul(along)));
-    const shade = float(1).sub(smoothstep(1.008, 0.988, miss).mul(smoothstep(0.015, -0.015, along)));
+    const along = dot(pos, starLocal), miss = length(pos.sub(starLocal.mul(along)));
+    const shade = float(1).sub(smoothstep(1.015, 0.985, miss).mul(smoothstep(0.02, -0.02, along)));
+    const viewW = normalize(cameraPosition.sub(positionWorld));
+    const backlit = dot(viewW, star).negate().clamp(0, 1).pow(3.2);
+    const ndvRing = viewW.dot(normalWorld).abs();
+    const optDepth = float(1).div(max(float(0.34), ndvRing)).clamp(1.0, 1.95);
     const ringAlong = dot(pos, starLocal);
     const ringFront = mix(float(2.6), float(-2.6), engulf);
     const ringDist = ringAlong.sub(ringFront);
-    const ringLine = ringDist.div(0.16).mul(ringDist.div(0.16)).negate().exp().mul(smoothstep(0.01, 0.14, engulf));
-    const ringBurn = mix(vec3(3.8, 2.2, 0.95), vec3(3.2, 3.9, 4.8), ringLine).mul(ringLine).mul(g3.mul(0.75).add(0.65));
-    const ringLeft = float(1).sub(smoothstep(-0.06, 0.34, ringDist).mul(smoothstep(0.01, 0.14, engulf)));
-    ringMat.colorNode = mix(vec3(0.24, 0.23, 0.22), vec3(0.74, 0.70, 0.64), grain).mul(shade.mul(0.66).add(0.010)).add(ringBurn);
-    ringMat.opacityNode = smoothstep(inner, inner + 0.045, r).mul(smoothstep(outer, outer - 0.14, r)).mul(cRing).mul(smoothstep(0.20, 0.56, grain)).mul(gap1.mul(0.92).add(0.08)).mul(gap2.mul(0.72).add(0.28)).mul(ringLeft.add(ringLine.mul(0.85)).clamp(0, 1)).mul(0.84).mul(seen);
+    const ringLine = ringDist.div(0.18).mul(ringDist.div(0.18)).negate().exp().mul(smoothstep(0.02, 0.18, engulf));
+    const ringBurn = vec3(2.4, 1.35, 0.55).mul(ringLine).mul(g3.mul(0.7).add(0.55)).mul(0.65);
+    const ringLeft = float(1).sub(smoothstep(-0.08, 0.36, ringDist).mul(smoothstep(0.02, 0.18, engulf)));
+    const ringColBase = mix(mix(vec3(0.32, 0.27, 0.23), vec3(0.76, 0.67, 0.56), grain), vec3(0.88, 0.84, 0.78), iceSparkle.pow(3.5).mul(0.45));
+    const scatterLit = ringColBase.mul(shade.mul(float(0.68).add(backlit.mul(0.85))).add(0.015)).add(ringBurn);
+    ringMat.colorNode = scatterLit;
+    ringMat.opacityNode = smoothstep(inner, inner + 0.05, r).mul(smoothstep(outer, outer - 0.16, r))
+      .mul(cRing).mul(aRing).mul(smoothstep(0.16, 0.62, grain).mul(0.78).add(0.22))
+      .mul(gap1.mul(0.94).add(0.06)).mul(gap2.mul(0.78).add(0.22))
+      .mul(ringLeft.add(ringLine.mul(0.55)).clamp(0, 1)).mul(0.48).mul(optDepth).clamp(0, 0.78).mul(seen);
     g.add(ball);
     if (!p.ring) return g;
     const ring = new THREE.Mesh(new THREE.RingGeometry(p.radius * 1.24, p.radius * 2.50, 256, 1), ringMat);
@@ -1237,8 +1348,6 @@ export class OpenView extends View {
     g.add(ball); g.userData.ball = ball;
     const umbra = this.makeUmbra(p, scorch, engulf);
     g.add(umbra); g.userData.umbra = umbra;
-    const shockRing = this.makeShockRing(p, engulf);
-    g.add(shockRing); g.userData.shockRing = shockRing;
     const count = 900, chip = this.chip.clone(), bits = new THREE.InstancedMesh(chip, this.batches[0][0].mesh.material, count), sizes = new Float32Array(count), seeds = new Float32Array(count).map(() => Math.random()), spins = new Float32Array(count * 4);
     v3.copy(BITE).applyQuaternion(ball.quaternion);
     for (let i = 0; i < count; i++) {
@@ -1366,16 +1475,16 @@ export class OpenView extends View {
       const width = s.kind === 'mortar' ? 0.55 : s.kind === 'harpoon' ? 0.16 : s.kind === 'missile' ? 0.13 : pulse ? 0.062 : mine ? 0.06 : 0.19;
       const tail = s.kind === 'mortar' ? 0.03 : s.kind === 'harpoon' ? 0.036 : s.kind === 'missile' ? 0.045 : pulse ? 0.021 : mine ? 0.013 : 0.03;
       T_.add(s.pos, dir, speed * Math.min(born - s.life, tail), width, col);
-      // Homing micro-missiles leave crisp corkscrew smoke trails!
-      if (s.kind === 'missile' && Math.random() < this.step * 24) {
-        this.puffs.add(s.pos, { to: 1.15, from: 0.22, life: 0.65, vel: v.copy(s.vel).multiplyScalar(0.1), drag: 2.6, pale: 0.75, thick: 0.45, hot: 0.55 });
+      // Homing micro-missiles leave crisp vacuum ion exhaust sparks (zero cotton-ball smoke!).
+      if (s.kind === 'missile' && Math.random() < this.step * 28) {
+        this.embers.burst(s.pos, 1, 9, 0.24, HOT, { vel: v.copy(s.vel).multiplyScalar(0.25), size: 0.05 });
       }
-      // Flak that meets nothing bursts anyway, and leaves its smudge.
+      // Flak airbursts flash as sharp metallic shrapnel glints without blocking space with grey fog.
       if (s.kind === 'pellet' && s.life <= this.step * 1.5 && !this.spent.has(s)) {
         this.spent.add(s);
-        this.puffs.add(s.pos, { to: mine ? 1.9 + Math.random() : 1.5, from: 0.3, life: 1.3 + Math.random() * 1.2, vel: v.copy(s.vel).multiplyScalar(0.16), drag: 2.5, pale: 0.06, thick: 0.7, hot: 0.85 });
-        this.embers.glow(s.pos, 0.9, 0.05, [3, 1.9, 0.9]);
-        this.embers.burst(s.pos, 5, 46, 0.35, HOT, { vel: v.copy(s.vel).multiplyScalar(0.3) });
+        this.puffs.add(s.pos, { to: mine ? 0.85 : 0.7, from: 0.15, life: 0.42, vel: v.copy(s.vel).multiplyScalar(0.14), drag: 2.8, pale: 0.12, thick: 0.18, hot: 0.65 });
+        this.embers.glow(s.pos, 0.85, 0.045, [3, 1.9, 0.9]);
+        this.embers.burst(s.pos, 5, 46, 0.32, HOT, { vel: v.copy(s.vel).multiplyScalar(0.3) });
       }
     }
     T_.end();
@@ -1644,13 +1753,13 @@ export class OpenView extends View {
   }
 }
 
-/** Dark band, pale band and the odd one between, for each sort of world. */
+/** Cassini/Hubble gas giant palettes: warm Saturnian amber-ochre, Jovian sienna-cream, cool Titan bronze, deep slate-gold. */
 const WORLDS: [number, number, number][][] = [
-  [[0.30, 0.22, 0.17], [0.64, 0.56, 0.48], [0.44, 0.45, 0.48]],
-  [[0.16, 0.22, 0.28], [0.42, 0.52, 0.58], [0.58, 0.60, 0.62]],
-  [[0.30, 0.14, 0.10], [0.58, 0.36, 0.24], [0.52, 0.44, 0.38]],
-  [[0.20, 0.24, 0.22], [0.50, 0.53, 0.46], [0.36, 0.40, 0.42]],
-  [[0.22, 0.20, 0.25], [0.54, 0.50, 0.52], [0.60, 0.54, 0.44]],
+  [[0.36, 0.24, 0.15], [0.74, 0.64, 0.50], [0.56, 0.42, 0.28]],
+  [[0.26, 0.16, 0.12], [0.68, 0.56, 0.44], [0.52, 0.28, 0.18]],
+  [[0.28, 0.23, 0.17], [0.70, 0.62, 0.48], [0.46, 0.38, 0.30]],
+  [[0.18, 0.26, 0.34], [0.54, 0.64, 0.72], [0.34, 0.46, 0.54]],
+  [[0.32, 0.20, 0.14], [0.64, 0.48, 0.36], [0.48, 0.36, 0.28]],
 ];
 /** Manoeuvring jets: where each one is, which way it blows, and which way that turns the ship. */
 const PORTS = ([

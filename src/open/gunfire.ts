@@ -104,7 +104,7 @@ export class Puffs {
       // Cut the ball open where you look into it, so it isn't the same picture turned round.
       const q = vec3(at, z.mul(0.6)).mul(0.27).add(vec3(seed, seed.mul(1.7), seed.mul(0.6))).toVar(), n = texture3D(noise, q.add(vec3(0, kk.mul(0.05), 0)), 0).toVar(), f = texture3D(noise, q.mul(2.6).sub(vec3(0, kk.mul(0.12), 0)), 0).toVar();
       const bite = n.x.mul(0.86).add(f.x.mul(0.26)), body = smoothstep(0.0, 0.55, round.mul(1.5).sub(float(1).sub(bite).mul(kk.mul(0.7).add(1.45))).add(0.2)).toVar();
-      const alpha = body.mul(float(1).sub(kk).pow(1.35)).mul(look.z).mul(near).clamp(0, 1).toVar();
+      const alpha = body.mul(float(1).sub(kk).pow(1.85)).mul(look.z).mul(0.54).mul(near).clamp(0, 0.72).toVar();
       const lean = normalize(vec3(at, z).add(vec3(n.y.sub(0.5), n.z.sub(0.5), 0).mul(1.1))), to = dot(lean, light), lit = to.mul(0.55).add(0.45).max(0.04).mul(f.y.mul(0.6).add(0.6));
       const through = light.z.negate().max(0).pow(3).mul(float(1).sub(body.mul(0.7))).mul(1.6);
       const colour = mix(vec3(0.045, 0.042, 0.04), vec3(0.3, 0.285, 0.265), look.x).mul(sunCol.xyz.mul(lit.add(through)).add(amb.xyz));
