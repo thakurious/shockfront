@@ -7,6 +7,7 @@ import { SECTORS } from '../sim/sectors';
 import type { ModuleKind, Slot } from '../sim/types';
 import { isHot } from '../sim/weapons';
 import type { World } from '../sim/world';
+import { CHASSIS } from '../sim/arsenal';
 import { T } from '../tuning';
 import { iconPath, PART_NAMES, SHIP_NAMES, type IconName } from '../ui/icons';
 
@@ -302,12 +303,12 @@ export class Marks {
     }
     if (!targetPos || !targetVel) return;
     const { g } = this;
-    const slot = p.slots.find((x) => x && x.ammo > 0 && x.kind !== 'rail');
-    const flak = slot?.kind === 'flak', mine = slot?.kind === 'mine';
-    const speed = flak ? T.flak.speed : mine ? T.mine.speed : T.pulse.speed;
-    const inherit = flak ? -1 : mine ? -0.6 : 0;
+    const slot = p.slots.find((x) => x && x.ammo > 0 && x.kind !== 'rail' && x.kind !== 'lance' && x.kind !== 'arc');
+    const st = slot ? CHASSIS[slot.kind] : null;
+    const speed = st ? st.speed : 410;
+    const inherit = slot?.kind === 'flak' ? -1 : slot?.kind === 'mine' ? -0.6 : slot ? -0.8 : 0;
     const d = targetPos.distanceTo(p.pos);
-    const maxR = flak ? T.flak.speed * T.flak.life * 1.2 : mine ? 160 : T.aim.range * 1.15;
+    const maxR = st ? Math.max(st.range, st.speed * st.life) * 1.15 : 340 * 1.15;
     if (d > maxR) return;
     v2.copy(targetVel).addScaledVector(p.vel, inherit).multiplyScalar(d / speed).add(targetPos);
     if (!at(targetPos)) return;

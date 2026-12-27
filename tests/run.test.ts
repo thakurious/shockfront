@@ -1,12 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Recorder } from '../src/recorder';
+import { CHASSIS } from '../src/sim/arsenal';
 import { Bot } from '../src/sim/bot';
 import { planMount } from '../src/sim/weapons';
 import type { Slot, WeaponKind } from '../src/sim/types';
 import { World } from '../src/sim/world';
 import { T } from '../src/tuning';
 
-const slot = (kind: WeaponKind, ammo = T[kind].ammo): Slot => ({ kind, ammo, max: T[kind].ammo, cooldown: 0, charge: 0, heat: 0 });
+const slot = (kind: WeaponKind, ammo = CHASSIS[kind].ammo): Slot => ({ kind, ammo, max: CHASSIS[kind].ammo, cooldown: 0, charge: 0, heat: 0 });
 
 describe('where a new weapon goes', () => {
   it('prefers a free mount, then topping up, then replacing a spent one', () => {

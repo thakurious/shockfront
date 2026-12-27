@@ -1,9 +1,10 @@
 import { Matrix4, Quaternion, Vector3 } from 'three';
 import { T } from '../tuning';
+import { pickOpenWeapon, rollWeaponSpec } from './arsenal';
 import { Rng } from './rng';
 import { ballsOf } from './space';
-import type { Capital, Enemy, EnemyType, Module, ModuleKind } from './types';
-import { fireFlak, fireRail, launchMine } from './weapons';
+import type { Capital, Enemy, EnemyType, Module, ModuleKind, WeaponKind } from './types';
+import { fireArc, fireFlak, fireKinetic, fireLance, fireMortar, fireRail, fireSwarm, launchMine } from './weapons';
 import { approach, type World } from './world';
 
 const a = new Vector3();
@@ -18,9 +19,11 @@ const q = new Quaternion();
 /** What sets the sorts of ship apart in the rules. `rip` is the bite taken out of a ship when a part is torn off it; light ships are built round their gun and come apart with it. */
 export const KIND: Record<EnemyType, { light: boolean; core: number; radius: number; score: number; rip: number; cost: number }> = {
   raider: { light: true, core: T.raider.core, radius: 6.5, score: T.score.raider, rip: 0, cost: 1 },
+  interceptor: { light: true, core: 10, radius: 6.2, score: 150, rip: 0, cost: 1.5 },
   lancer: { light: true, core: 13, radius: 8, score: 180, rip: 0, cost: 2 },
   sapper: { light: true, core: 12, radius: 7, score: 160, rip: 0, cost: 2 },
   warden: { light: false, core: 46, radius: 10, score: 350, rip: 24, cost: 3 },
+  gunship: { light: false, core: 42, radius: 9.5, score: 380, rip: 18, cost: 3.2 },
   hulk: { light: false, core: T.hulk.core, radius: 14, score: T.score.hulk, rip: T.hulk.ripCoreDamage, cost: 4 },
   capital: { light: false, core: 300, radius: 30, score: 2500, rip: 34, cost: 12 },
 };
@@ -29,9 +32,11 @@ type Part = [kind: ModuleKind, x: number, y: number, z: number, radius: number, 
 /** Ships are lists of parts, and the same list drives what you see, what shoots at you and what you can steal. Ships face -Z. */
 const PARTS: Record<Exclude<EnemyType, 'capital'>, Part[]> = {
   raider: [['core', 0, 0, 1.2, 2.8, 0], ['flak', 0, -0.6, -4.4, 2.2, T.raider.gunArmor]],
+  interceptor: [['core', 0, 0, 1.0, 2.6, 0], ['rotary', 0, -0.5, -4.6, 2.1, 4]],
   lancer: [['core', 0, 0, 3, 2.8, 0], ['rail', 0, -0.5, -5, 2.3, 5]],
   sapper: [['core', 0, 0, -1, 2.9, 0], ['mine', 0, 0.3, 4.4, 2.3, 4]],
   warden: [['core', 0, 0, 2.5, 3.6, 0], ['emitter', 0, 5.2, 0, 2.6, 9], ['flak', 0, -3.4, -4, 2.2, 8], ['plate', -5.4, 0, -1.5, 2.8, 11], ['plate', 5.4, 0, -1.5, 2.8, 11]],
+  gunship: [['core', 0, 0, 1.5, 3.5, 0], ['swarm', -4.8, -0.2, -4.6, 2.4, 8], ['mortar', 4.8, -0.2, -4.6, 2.4, 8], ['plate', 0, 2.4, -0.5, 2.8, 10]],
   hulk: [
     ['core', 0, 0, 1, 4.6, 0],
     ['rail', 0, 4.6, -5, 2.6, T.hulk.gunArmor],
@@ -65,13 +70,30 @@ export function capitalParts(c: Capital): { part: Part; out: Vector3 }[] {
 export function spawnEnemy(w: World, type: EnemyType, pos: Vector3): Enemy {
   const k = KIND[type], look = Math.floor(w.rng.next() * 2 ** 31), capital = type === 'capital' ? commission(look) : null;
   const parts = capital ? capitalParts(capital) : PARTS[type as 'raider'].map((part) => ({ part, out: undefined }));
-  const modules: Module[] = parts.map(({ part: [kind, x, y, z, radius, armor], out }, i) => ({
-    id: w.nextId++, kind, local: new Vector3(x, y, z), world: new Vector3(x, y, z).add(pos),
-    radius, armor, maxArmor: armor, cracked: false, flash: 0, ...(out && { out, cd: 5 + ((i * 1.7) % BIG.flak.every) }),
-  }));
+  const rGun = new Rng(look ^ 0x5c31e9);
+  const modules: Module[] = parts.map(({ part: [baseKind, x, y, z, radius, armor], out }, i) => {
+    const isWeapon = baseKind !== 'core' && baseKind !== 'plate' && baseKind !== 'emitter';
+    let kind: ModuleKind = baseKind;
+    let spec = undefined;
+    // In Open Space, enemies roll stealable procedural guns from the 10-chassis modular arsenal!
+    if (w.heavy && isWeapon) {
+      if (type === 'raider' || type === 'interceptor' || type === 'gunship' || type === 'warden') {
+        kind = pickOpenWeapon(type, rGun);
+      } else if (type === 'lancer' && rGun.next() < 0.35) {
+        kind = 'lance';
+      } else if (type === 'capital' && baseKind === 'flak' && rGun.next() < 0.42) {
+        kind = pickOpenWeapon('capital', rGun);
+      }
+      spec = rollWeaponSpec(kind as WeaponKind, (look + i * 7919) >>> 0, type === 'capital' || type === 'gunship');
+    }
+    return {
+      id: w.nextId++, kind, local: new Vector3(x, y, z), world: new Vector3(x, y, z).add(pos),
+      radius, armor, maxArmor: armor, cracked: false, flash: 0, spec, ...(out && { out, cd: 5 + ((i * 1.7) % BIG.flak.every) }),
+    };
+  });
   const e: Enemy = {
     id: w.nextId++, type, pos: pos.clone(), vel: new Vector3(), quat: new Quaternion(), radius: capital ? capital.length * capital.girth : k.radius,
-    core: k.core, maxCore: k.core, modules, state: type === 'hulk' || type === 'warden' || capital ? 'hold' : type === 'sapper' ? 'approach' : 'circle', timer: w.rng.range(0.6, 2),
+    core: k.core, maxCore: k.core, modules, state: type === 'hulk' || type === 'warden' || type === 'gunship' || capital ? 'hold' : type === 'sapper' ? 'approach' : 'circle', timer: w.rng.range(0.6, 2),
     goal: w.randomDir(new Vector3()).clone(), age: 0,
     railCd: w.rng.range(2, 3.5), railAim: 0, railDir: new Vector3(0, 0, -1), aimTime: T.hulk.aimTime, lockTime: T.hulk.lockTime, bursts: 1, mineCd: w.rng.range(4, 8), ramHitCd: 0, dead: false, spin: new Vector3(),
     look, reach: capital ? capital.length * 0.56 : k.radius, guard: 0, capital, hull: capital ? ballsOf(capital).map(({ at, r }) => ({ at, r, world: at.clone().add(pos) })) : null,
@@ -94,9 +116,11 @@ function lookAlong(quat: Quaternion, d: Vector3, amount: number) {
 /** What each hull can really do, in open space. Slightly less agile than the player so skillful tracking always pays off. */
 export const MASS: Record<EnemyType, { main: number; side: number; turn: number; twist: number; stiff: number; bank: number }> = {
   raider: { main: 46, side: 18, turn: 0.92, twist: 2.8, stiff: 6, bank: 0.065 },
+  interceptor: { main: 58, side: 22, turn: 1.05, twist: 3.1, stiff: 6.4, bank: 0.075 },
   lancer: { main: 40, side: 24, turn: 0.85, twist: 2.5, stiff: 5.5, bank: 0.045 },
   sapper: { main: 54, side: 20, turn: 1.0, twist: 3.0, stiff: 6, bank: 0.065 },
   warden: { main: 16, side: 10, turn: 0.48, twist: 0.8, stiff: 2.5, bank: 0.03 },
+  gunship: { main: 22, side: 12, turn: 0.56, twist: 1.2, stiff: 3.2, bank: 0.035 },
   capital: { main: 4, side: 2.5, turn: 0.06, twist: 0.04, stiff: 0.3, bank: 0 },
   hulk: { main: 9, side: 5, turn: 0.32, twist: 0.4, stiff: 1.8, bank: 0.03 },
 };
@@ -127,6 +151,34 @@ function fly(e: Enemy, dt: number) {
 }
 
 export const hasPart = (e: Enemy, kind: ModuleKind) => e.modules.find((m) => m.kind === kind);
+const firstWeapon = (e: Enemy) => e.modules.find((m) => m.kind !== 'core' && m.kind !== 'plate' && m.kind !== 'emitter');
+const fireEnemyWeapon = (w: World, e: Enemy, gun: Module, d: Vector3) => {
+  switch (gun.kind) {
+    case 'rotary':
+    case 'repeater':
+    case 'harpoon':
+      fireKinetic(w, gun.world, d, e.vel, e.id, gun.kind, 1, gun.spec);
+      break;
+    case 'swarm':
+      fireSwarm(w, gun.world, d, e.vel, e.id, 1, gun.spec);
+      break;
+    case 'mortar':
+      fireMortar(w, gun.world, d, e.vel, e.id, 1, gun.spec);
+      break;
+    case 'lance':
+      fireLance(w, gun.world, d, e.id, 0.85, gun.spec);
+      break;
+    case 'arc':
+      fireArc(w, gun.world, d, e.id, 0.85, gun.spec);
+      break;
+    case 'mine':
+      launchMine(w, gun.world, d.clone().multiplyScalar(110), e.id);
+      break;
+    default:
+      fireFlak(w, gun.world, d, e.vel, e.id);
+      break;
+  }
+};
 
 export function updateEnemies(w: World, dt: number) {
   // Only a few raiders may attack at once; the rest circle. Pressure rises without becoming noise.
@@ -137,17 +189,28 @@ export function updateEnemies(w: World, dt: number) {
   for (const e of w.enemies) {
     if (e.dead) continue;
     e.age += dt;
+    // Tick elemental status effects from procedural payloads.
+    if (e.burn && e.burn > 0) {
+      e.burn = Math.max(0, e.burn - dt);
+      e.core -= 3.2 * dt;
+      if (e.core <= 0) { w.killEnemy(e, true, 'burn'); continue; }
+    }
+    if (e.chill && e.chill > 0) e.chill = Math.max(0, e.chill - dt);
+    if (e.emp && e.emp > 0) { e.emp = Math.max(0, e.emp - dt); e.railCd = Math.max(e.railCd, 0.5); }
     e.timer -= dt;
     a.subVectors(w.player.pos, e.pos);
     const dist = a.length();
     switch (e.type) {
       case 'raider': tokens = raider(w, e, dist, tokens, dt); break;
+      case 'interceptor': tokens = raider(w, e, dist, tokens, dt, 1.15); break;
       case 'lancer': lancer(w, e, dist, dt); break;
       case 'sapper': sapper(w, e, dist, dt); break;
       case 'warden': warden(w, e, dist, dt); break;
+      case 'gunship': gunship(w, e, dist, dt); break;
       case 'capital': capital(w, e, dist, dt); break;
       default: hulk(w, e, dist, dt);
     }
+    if (e.chill && e.chill > 0) want.multiplyScalar(0.62);
     e.guard = e.type === 'warden' || e.hull ? 0 : wardens.find((g) => !g.dead && g.pos.distanceToSquared(e.pos) < COVER ** 2)?.id ?? 0;
 
     // Steer around rocks and each other.
@@ -202,9 +265,9 @@ export function updateEnemies(w: World, dt: number) {
   }
 }
 
-function raider(w: World, e: Enemy, dist: number, tokens: number, dt: number): number {
+function raider(w: World, e: Enemy, dist: number, tokens: number, dt: number, pace = 1): number {
   const cfg = T.raider, p = w.player, open = w.heavy;
-  const orbitDist = open ? 155 : 92, fireAt = open ? 120 : cfg.fireRange, orbitSpeed = open ? cfg.speed * 0.62 : cfg.speed * 0.75;
+  const orbitDist = open ? 155 : 92, fireAt = open ? 125 : cfg.fireRange, orbitSpeed = (open ? cfg.speed * 0.62 : cfg.speed * 0.75) * pace;
   switch (e.state) {
     case 'circle':
       // Stage at readable range so angular velocity stays well below your turn rate until it commits to an attack pass.
@@ -215,25 +278,25 @@ function raider(w: World, e: Enemy, dist: number, tokens: number, dt: number): n
       break;
     case 'approach':
       // Clean readable attack run toward a point offset from you.
-      want.copy(p.pos).addScaledVector(p.vel, 0.35).addScaledVector(e.goal, open ? 22 : 13).sub(e.pos).normalize().multiplyScalar(cfg.speed * (open ? 0.98 : 1.15));
+      want.copy(p.pos).addScaledVector(p.vel, 0.35).addScaledVector(e.goal, open ? 22 : 13).sub(e.pos).normalize().multiplyScalar(cfg.speed * (open ? 0.98 : 1.15) * pace);
       face.copy(want);
       if (dist < fireAt && !p.dead) {
         e.state = 'windup';
         e.timer = (open ? 0.58 : cfg.windup) * (1 - 0.25 * w.threat);
         e.bursts = w.threat > 0.45 ? 2 : 1;
-        const gun = hasPart(e, 'flak');
+        const gun = firstWeapon(e);
         if (gun) w.emit({ t: 'telegraph', pos: gun.world.clone(), kind: 'flak' });
       } else if (e.timer <= 0) { e.state = 'circle'; e.timer = 1.2; }
       break;
     case 'windup':
       // Commits to its firing run: golden counter-fire and module-cracking window!
-      want.copy(a).normalize().multiplyScalar(cfg.speed * 0.36);
+      want.copy(a).normalize().multiplyScalar(cfg.speed * 0.36 * pace);
       face.copy(a);
       if (e.timer <= 0) {
-        const gun = hasPart(e, 'flak');
+        const gun = firstWeapon(e);
         if (gun && !p.dead) {
           b.copy(p.pos).addScaledVector(p.vel, (dist / (cfg.pelletSpeed * (1 + 0.45 * w.threat))) * (0.55 + 0.4 * w.threat)).sub(gun.world).normalize();
-          fireFlak(w, gun.world, b, e.vel, e.id);
+          fireEnemyWeapon(w, e, gun, b);
         }
         if (--e.bursts > 0) { e.timer = 0.36; break; }
         e.state = 'break';
@@ -243,7 +306,7 @@ function raider(w: World, e: Enemy, dist: number, tokens: number, dt: number): n
       }
       break;
     default:
-      want.copy(e.goal).multiplyScalar(cfg.speed * (open ? 0.96 : 1.2));
+      want.copy(e.goal).multiplyScalar(cfg.speed * (open ? 0.96 : 1.2) * pace);
       if (dist > (open ? 260 : 190)) want.addScaledVector(a, 0.35);
       face.copy(want);
       if (e.timer <= 0) { e.state = 'circle'; e.timer = w.rng.range(0.6, 2.2); w.randomDir(e.goal); }
@@ -251,6 +314,29 @@ function raider(w: World, e: Enemy, dist: number, tokens: number, dt: number): n
   // Gentle weave: feels alive without ruining precision shots at its gun module.
   want.y += Math.sin(e.age * 1.9 + e.id) * (open ? 3.5 : 9) * Math.min(1, dt * 1e3);
   return tokens;
+}
+
+/** Heavy dual-weapon assault gunship: holds mid-range and alternates both rip-able outrigger guns! */
+function gunship(w: World, e: Enemy, dist: number, dt: number) {
+  const p = w.player;
+  const guns = e.modules.filter((m) => m.kind !== 'core' && m.kind !== 'plate' && m.kind !== 'emitter');
+  e.railCd -= dt;
+  want.copy(a).divideScalar(dist || 1).multiplyScalar(Math.max(-1, Math.min(1, (dist - 155) / 45)) * 34);
+  want.addScaledVector(b.crossVectors(a, UP).normalize(), 18);
+  face.copy(a);
+  if (!guns.length || p.dead) return;
+  if (e.state === 'windup') {
+    if (e.timer > 0) return;
+    const gun = guns[e.bursts % guns.length];
+    b.copy(p.pos).addScaledVector(p.vel, (dist / 210) * 0.65).sub(gun.world).normalize();
+    fireEnemyWeapon(w, e, gun, b);
+    e.bursts++;
+    e.state = 'hold';
+    e.railCd = w.rng.range(1.9, 3.1) * (1 - 0.25 * w.threat);
+  } else if (e.railCd <= 0 && dist < 240 && !w.blocked(e.pos, p.pos)) {
+    e.state = 'windup'; e.timer = 0.55;
+    w.emit({ t: 'telegraph', pos: guns[e.bursts % guns.length].world.clone(), kind: 'flak' });
+  }
 }
 
 function hulk(w: World, e: Enemy, dist: number, dt: number) {
@@ -321,7 +407,7 @@ const take = (w: World, e: Enemy, gun: Module) => { e.railAim = 1e-3; e.railDir.
 
 /** Lancer: finds a perch, shoots once, and repositions. Slower than your full burn so chasing it down actually works. */
 function lancer(w: World, e: Enemy, dist: number, dt: number) {
-  const p = w.player, gun = hasPart(e, 'rail');
+  const p = w.player, gun = hasPart(e, 'rail') ?? firstWeapon(e);
   e.railCd -= dt;
   want.copy(a).divideScalar(dist || 1).multiplyScalar(Math.max(-1, Math.min(1, (dist - 285) / 60)) * 56);
   want.addScaledVector(b.crossVectors(a, e.goal).normalize(), e.railAim > 0 ? 5 : 20);
@@ -334,7 +420,14 @@ function lancer(w: World, e: Enemy, dist: number, dt: number) {
   const slip = () => { e.state = 'break'; e.railAim = 0; e.timer = w.rng.range(1.8, 3); b.copy(a).divideScalar(-dist || 1); w.randomDir(e.goal).addScaledVector(b, dist < 200 ? 1.6 : 0.1).normalize(); };
   if (!gun) return;
   if (e.railAim > 0) {
-    if (snipe(w, e, gun, dt, 0.7, 8)) { e.railCd = w.rng.range(4.2, 6.5) * (1 - 0.3 * w.threat); slip(); }
+    if (gun.kind === 'rail') {
+      if (snipe(w, e, gun, dt, 0.7, 8)) { e.railCd = w.rng.range(4.2, 6.5) * (1 - 0.3 * w.threat); slip(); }
+    } else if ((e.railAim += dt) >= e.aimTime * 0.8) {
+      fireEnemyWeapon(w, e, gun, e.railDir);
+      e.railAim = 0; e.railCd = w.rng.range(3.2, 5.2) * (1 - 0.3 * w.threat); slip();
+    } else if (e.railAim < e.aimTime * 0.55) {
+      e.railDir.lerp(b.subVectors(p.pos, gun.world).normalize(), approach(7, dt)).normalize();
+    }
   } else if (dist < 140) slip();
   else if (e.railCd <= 0 && dist < 560 && !p.dead) { if (w.blocked(gun.world, p.pos)) { if (e.railCd < -2.5) slip(); } else take(w, e, gun); }
 }
@@ -400,7 +493,7 @@ function capital(w: World, e: Enemy, dist: number, dt: number) {
   if (p.dead) { e.railAim = 0; return; }
 
   for (const m of e.modules) {
-    if (m.kind !== 'flak' || m.cd === undefined) continue;
+    if (m.kind === 'core' || m.kind === 'plate' || m.kind === 'emitter' || m.kind === 'rail' || m.kind === 'mine' || m.cd === undefined) continue;
     const was = m.cd;
     b.subVectors(p.pos, m.world);
     const d = b.length(), sees = d < BIG.flak.range && face2.copy(m.out!).applyQuaternion(e.quat).dot(b) > d * -0.05;
@@ -411,7 +504,8 @@ function capital(w: World, e: Enemy, dist: number, dt: number) {
     m.cd = BIG.flak.every * w.rng.range(0.85, 1.25) * (1 - 0.3 * w.threat);
     if (!sees || w.blocked(m.world, p.pos)) continue;
     b.addScaledVector(p.vel, (d / BIG.flak.shot.speed) * (0.6 + 0.3 * w.threat)).normalize();
-    fireFlak(w, face2.copy(m.world).addScaledVector(b, 7), b, e.vel, e.id, 1, BIG.flak.shot);
+    if (m.kind === 'flak') fireFlak(w, face2.copy(m.world).addScaledVector(b, 7), b, e.vel, e.id, 1, BIG.flak.shot);
+    else fireEnemyWeapon(w, e, m, b);
   }
 
   const rail = hasPart(e, 'rail'), bays = e.modules.filter((m) => m.kind === 'mine');

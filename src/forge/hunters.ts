@@ -1,6 +1,7 @@
 import { Quaternion, Vector3 } from 'three';
+import { MAKER_PROFILES, makerFromSeed } from '../sim/arsenal';
 import type { Rng } from '../sim/rng';
-import type { Capital, EnemyType } from '../sim/types';
+import type { Capital, EnemyType, MakerId } from '../sim/types';
 import { Forge, lerp3, vec, type Cladding, type Paint } from './kit';
 import { vessel, type Mount } from './vessel';
 
@@ -12,24 +13,50 @@ const lamp = (r: number, g: number, b: number): Paint => ({ c: [r, g, b], metal:
 const FRAME = paint([0.04, 0.038, 0.037], 0.6, 0.62, 1), STEEL = paint([0.13, 0.127, 0.12], 0.85, 0.42, 1), SOOT = paint([0.03, 0.028, 0.027], 0.7, 0.55, 0), GLASS = paint([0.02, 0.008, 0.007], 0.2, 0.08, 3);
 const RED = lamp(1, 0.05, 0.02), EMBER = lamp(0.75, 0.22, 0.04), COLD = lamp(0.12, 0.42, 0.65), VIOLET = lamp(0.42, 0.24, 0.85);
 /** Grounded industrial liveries by role: weathered oxide, cold gunmetal, muted ochre, pale ceramic — readable without neon. */
-const ROLE_COATS: Record<'raider' | 'lancer' | 'sapper' | 'warden', { coats: [number, number, number][]; accents: [number, number, number][] }> = {
+type SmallRole = 'raider' | 'lancer' | 'sapper' | 'warden' | 'interceptor' | 'gunship';
+const ROLE_COATS: Record<SmallRole, { coats: [number, number, number][]; accents: [number, number, number][] }> = {
   raider: { coats: [[0.24, 0.095, 0.072], [0.19, 0.105, 0.082], [0.15, 0.148, 0.144]], accents: [[0.30, 0.285, 0.255], [0.28, 0.14, 0.07], [0.24, 0.09, 0.06]] },
   lancer: { coats: [[0.11, 0.135, 0.175], [0.13, 0.148, 0.185], [0.14, 0.145, 0.165]], accents: [[0.24, 0.23, 0.29], [0.24, 0.26, 0.28], [0.16, 0.19, 0.23]] },
   sapper: { coats: [[0.22, 0.175, 0.095], [0.18, 0.15, 0.095], [0.13, 0.128, 0.122]], accents: [[0.27, 0.21, 0.09], [0.14, 0.18, 0.16], [0.26, 0.25, 0.22]] },
   warden: { coats: [[0.22, 0.24, 0.25], [0.18, 0.21, 0.22], [0.23, 0.235, 0.22]], accents: [[0.14, 0.22, 0.26], [0.27, 0.28, 0.28], [0.16, 0.19, 0.22]] },
+  interceptor: { coats: [[0.12, 0.14, 0.17], [0.22, 0.11, 0.08], [0.17, 0.18, 0.19]], accents: [[0.28, 0.27, 0.24], [0.16, 0.24, 0.28], [0.30, 0.16, 0.07]] },
+  gunship: { coats: [[0.18, 0.15, 0.11], [0.14, 0.15, 0.16], [0.22, 0.10, 0.08]], accents: [[0.28, 0.20, 0.08], [0.15, 0.22, 0.26], [0.26, 0.25, 0.23]] },
 };
 const SCRAPS: [number, number, number][] = [[0.34, 0.32, 0.28], [0.30, 0.10, 0.06], [0.30, 0.22, 0.08], [0.14, 0.22, 0.26], [0.10, 0.10, 0.11]];
 
 /** Corners of a hull going round: eight of them, chamfered by `cut` at the top and `low` below. */
 const ring = (z: number, w: number, h: number, y = 0, cut = 0.45, low = 0.4, x = 0) => [vec(x - w * (1 - cut), y + h, z), vec(x + w * (1 - cut), y + h, z), vec(x + w, y + h * (1 - cut), z), vec(x + w, y - h * (1 - low), z), vec(x + w * (1 - low), y - h, z), vec(x - w * (1 - low), y - h, z), vec(x - w, y - h * (1 - low), z), vec(x - w, y + h * (1 - cut), z)];
 
-/** What every one of them is put together from. */
+/** What every one of them is put together from — styled by one of 4 NMS-like industrial Manufacturer Languages. */
 class Hunter extends Forge {
   readonly skin: Cladding;
-  constructor(seed: number, size: number, role: 'raider' | 'lancer' | 'sapper' | 'warden') {
+  readonly maker: MakerId;
+  readonly strobe: Paint;
+  constructor(seed: number, size: number, role: SmallRole) {
     super(seed);
-    const r = this.r, pal = ROLE_COATS[role], coat = pal.coats[r.int(pal.coats.length)], acc = pal.accents[r.int(pal.accents.length)], layers = [6, 6, 2, 0, 5];
-    this.skin = { size, lift: size * 0.045, gap: size * 0.032, bevel: size * 0.028, paint: paint(coat, 0.32, 0.54, layers[r.int(5)]), under: FRAME, accent: paint(acc, 0.24, 0.58, layers[r.int(5)]), accents: r.range(0.16, 0.34), vents: 0.08, hatches: 0.3, bays: 0.07 };
+    const r = this.r, pal = ROLE_COATS[role], mk = MAKER_PROFILES[makerFromSeed(seed)];
+    this.maker = mk.id;
+    this.strobe = lamp(mk.lamp[0], mk.lamp[1], mk.lamp[2]);
+    // Blend role readability with the manufacturer's distinct industrial palette!
+    const roleCoat = pal.coats[r.int(pal.coats.length)], roleAcc = pal.accents[r.int(pal.accents.length)];
+    const blend = (a: [number, number, number], b: [number, number, number], k: number): [number, number, number] => [a[0] * (1 - k) + b[0] * k, a[1] * (1 - k) + b[1] * k, a[2] * (1 - k) + b[2] * k];
+    const coat = blend(roleCoat, mk.coat, 0.55), acc = blend(roleAcc, mk.accent, 0.55);
+    const layers = mk.id === 'vanguard' ? [0, 1, 2, 0, 2] : mk.id === 'kestrel' ? [6, 5, 6, 1, 6] : mk.id === 'aegis' ? [2, 0, 2, 1, 2] : [6, 5, 0, 6, 5];
+    const metal = mk.id === 'vanguard' ? 0.52 : mk.id === 'aegis' ? 0.42 : 0.26;
+    const rough = mk.id === 'vanguard' ? 0.42 : mk.id === 'corsair' ? 0.66 : 0.54;
+    this.skin = { size, lift: size * 0.045, gap: size * 0.032, bevel: size * 0.028, paint: paint(coat, metal, rough, layers[r.int(5)]), under: FRAME, accent: paint(acc, metal * 0.8, rough, layers[r.int(5)]), accents: r.range(0.18, 0.36), vents: mk.id === 'aegis' ? 0.16 : 0.08, hatches: 0.3, bays: 0.07 };
+  }
+  /** Manufacturer-specific socket hardware bolted onto any hull. */
+  makerGreebles(w: number, h: number, z0: number, z1: number) {
+    if (this.maker === 'vanguard') {
+      this.both((s) => this.blade(vec(s * w * 0.72, -h * 0.65, z0), vec(s * w * 0.72, -h * 0.65, z1 * 0.65), vec(s * (w + 1.1), -h * 0.9, z0 + 1.2), vec(s * (w + 0.9), -h * 0.9, z1 * 0.8), 0.1));
+    } else if (this.maker === 'kestrel') {
+      this.both((s) => this.truss(vec(s * (w + 0.35), 0, z0 * 0.6), vec(s * (w + 0.35), 0, z1 * 0.85), 0.42, STEEL, { bar: 0.05 }));
+    } else if (this.maker === 'aegis') {
+      this.both((s) => this.tank(vec(s * (w + 0.42), h * 0.25, z0 * 0.4), vec(s * (w + 0.42), h * 0.25, z1 * 0.75), 0.34, this.skin.accent!, STEEL, 14));
+    } else {
+      this.patches(4, w, h, z0, z1, 1.15);
+    }
   }
   hull(rings: Vector3[][], more: Partial<Cladding> = {}) {
     this.loft(rings, () => ({ ...this.skin, ...more }));
@@ -91,7 +118,7 @@ function raider(f: Hunter, r: Rng) {
   else f.both((s) => { wing(s, -Math.abs(lift) - 0.6, 0.85); f.blade(vec(s * w * 0.5, y + h * 0.8, 1.6), vec(s * w * 0.5, y + h * 0.8, 3.4), vec(s * w * 0.9, y + h + 1.7, 3.1), vec(s * w * 0.9, y + h + 1.7, 4.1), 0.1); });
   const n = 1 + r.int(3);
   if (n === 1) f.engine(vec(0, y, tail + 0.5), r.range(0.75, 0.95), 1.6); else if (n === 2) f.both((s) => f.engine(vec(s * w * 0.75, y, tail + 0.4), r.range(0.55, 0.68), 2.4)); else { f.engine(vec(0, y + 0.55, tail + 0.4), 0.5, 1.7); f.both((s) => f.engine(vec(s * 0.72, y - 0.35, tail + 0.4), 0.48, 1.7)); }
-  f.patches(3 + r.int(5), w, h, -1.6, 2.8, 1); f.whips(1 + r.int(3), () => vec(r.range(-0.4, 0.4) * w, y + h * 0.9, r.range(0, 2.6)), 1.5);
+  f.patches(3 + r.int(5), w, h, -1.6, 2.8, 1); f.makerGreebles(w, h, -1.5, 2.6); f.whips(1 + r.int(3), () => vec(r.range(-0.4, 0.4) * w, y + h * 0.9, r.range(0, 2.6)), 1.5);
   for (let i = 0; i < 4; i++) { const s = r.next() < 0.5 ? -1 : 1, z = r.range(-1.6, 1); f.tube(vec(s * w * 0.9, y - h * 0.5, z), vec(s * w * 0.6, y - h * 0.8, z + r.range(1, 2.2)), 0.07, 0.07, 6, SOOT); }
 }
 
@@ -154,7 +181,40 @@ function warden(f: Hunter, r: Rng) {
   f.both((s) => { f.box(vec(s * (w + 1.1), 0, -1.5), vec(2.6, 0.9, 2.2), STEEL, 0.15); });
   f.tube(vec(0, -h * 0.8, -4), vec(0, -2.9, -4), 1, 0.8, 12, STEEL);
   const k = 2 + r.int(3); for (let i = 0; i < k; i++) { const a = (i / k) * Math.PI * 2 + (k === 2 ? 0 : 0.785); f.engine(vec(Math.cos(a) * w * 0.55, Math.sin(a) * h * 0.55 * Number(k > 2), 6.4), k === 2 ? 0.85 : 0.68, 1.3); }
-  f.patches(5 + r.int(5), w, h, -4, 4, 1.8); f.whips(3, () => vec(r.range(-1, 1), h, r.range(-3.5, 3)), 2.4);
+  f.patches(5 + r.int(5), w, h, -4, 4, 1.8); f.makerGreebles(w, h, -3.5, 3.5); f.whips(3, () => vec(r.range(-1, 1), h, r.range(-3.5, 3)), 2.4);
+}
+
+/** Interceptor: razor-lean twin-engine flanker with forward-swept scissor wings and needle nose. */
+function interceptor(f: Hunter, r: Rng) {
+  const w = r.range(0.85, 1.15), h = r.range(0.65, 0.88), nose = r.range(-5.4, -4.4), tail = r.range(3.6, 4.4);
+  f.hull([ring(nose, w * 0.22, h * 0.22, 0.1, 0.5, 0.5), ring(nose + 2.2, w * 0.72, h * 0.68, 0.15, 0.45, 0.45), ring(0.2, w, h, 0.15, 0.4, 0.4), ring(tail, w * 0.85, h * 0.65, 0.1, 0.45, 0.45)]);
+  f.plate([vec(-w * 0.45, h * 0.55, nose + 1.4), vec(w * 0.45, h * 0.55, nose + 1.4), vec(w * 0.42, h * 0.92, nose + 3.0), vec(-w * 0.42, h * 0.92, nose + 3.0)], vec(0, 0.92, -0.38).normalize(), 0.06, 0.025, GLASS);
+  f.cradle(vec(0, -0.35, -1.8), vec(0, -0.5, -4.6), 0.88, 0.16);
+  const span = r.range(3.8, 5.2), forwardSweep = r.next() < 0.65 ? -r.range(1.6, 2.8) : r.range(1.0, 2.2);
+  f.both((s) => {
+    f.blade(vec(s * w * 0.85, 0.1, -0.6), vec(s * w * 0.85, 0.1, 2.2), vec(s * span, r.range(-0.6, 0.8), forwardSweep), vec(s * span, r.range(-0.6, 0.8), forwardSweep + 1.4), 0.12);
+    f.engine(vec(s * (w + 0.58), 0.08, tail + 0.55), r.range(0.56, 0.72), 2.8);
+    f.light(vec(s * span, 0.1, forwardSweep + 0.4), 0.14, f.strobe);
+  });
+  f.makerGreebles(w, h, -1.2, 2.4);
+}
+
+/** Gunship: heavy dual-weapon assault corvette with twin outrigger pods and armored dorsal spine. */
+function gunship(f: Hunter, r: Rng) {
+  const w = r.range(2.2, 2.7), h = r.range(1.5, 1.9), nose = -5.4, tail = 5.4;
+  f.hull([ring(nose, w * 0.52, h * 0.46, 0, 0.35, 0.35), ring(-3.2, w * 0.95, h * 0.88, 0.05, 0.35, 0.35), ring(0.5, w * 1.08, h, 0.08, 0.35, 0.35), ring(3.5, w * 0.96, h * 0.92, 0.05, 0.35, 0.35), ring(tail, w * 0.72, h * 0.68, 0, 0.4, 0.4)], { windows: 0.1, lamp: f.strobe });
+  f.plate([vec(-w * 0.48, h * 0.52, -4.6), vec(w * 0.48, h * 0.52, -4.6), vec(w * 0.56, h * 0.86, -3.2), vec(-w * 0.56, h * 0.86, -3.2)], vec(0, 0.9, -0.42).normalize(), 0.1, 0.04, GLASS);
+  f.both((s) => {
+    // Heavy twin weapon pylons carrying two rip-able modular weapons!
+    f.blade(vec(s * w * 0.88, 0.1, -2.6), vec(s * w * 0.88, 0.1, 1.8), vec(s * 4.9, -0.2, -3.2), vec(s * 4.9, -0.2, 0.6), 0.36);
+    f.box(vec(s * 4.8, -0.2, -1.5), vec(1.1, 1.1, 3.6), f.skin.accent!, 0.18);
+    f.cradle(vec(s * 4.4, -0.2, -2.8), vec(s * 4.8, -0.2, -4.6), 0.95, 0.2);
+    f.engine(vec(s * (w * 0.72), 0.0, tail + 0.7), 0.85, 2.2);
+    f.light(vec(s * 5.4, -0.1, -1.6), 0.18, f.strobe);
+  });
+  f.engine(vec(0, 0.4, tail + 0.6), 0.7, 1.8);
+  f.makerGreebles(w, h, -2.6, 3.6);
+  f.whips(2, () => vec(r.range(-0.8, 0.8), h * 0.95, r.range(-1, 2.5)), 2.0);
 }
 
 /** A shield projector: a shallow dish on a gimbal, its throat alight. Stands where the module is, facing up. */
@@ -174,8 +234,8 @@ export function hunter(o: Foe) {
     const r = new Forge(o.look).r, c = o.capital, length = c?.length ?? 36, cls = c?.cls ?? (['warship', 'hauler', 'freighter', 'tanker'] as const)[r.int(4)], f = vessel({ seed: o.look % 1e6, cls, length, girth: c?.girth ?? r.range(0.185, 0.21), from: 0, to: 1, wreck: 0, hostile: true, mounts: o.mounts });
     return { cast: f.cast, marks: f.marks.map((x) => x * length / 1000), scale: length / 1000 };
   }
-  const role = o.type as 'raider' | 'lancer' | 'sapper' | 'warden';
-  const f = new Hunter(o.look, { raider: 0.9, lancer: 0.85, sapper: 1, warden: 1.5 }[role], role);
-  ({ raider, lancer, sapper, warden })[role](f, f.r);
+  const role = o.type as SmallRole;
+  const f = new Hunter(o.look, { raider: 0.9, lancer: 0.85, sapper: 1, warden: 1.5, interceptor: 0.82, gunship: 1.35 }[role], role);
+  ({ raider, lancer, sapper, warden, interceptor, gunship })[role](f, f.r);
   return { cast: f.done(), marks: f.marks, scale: 1 };
 }

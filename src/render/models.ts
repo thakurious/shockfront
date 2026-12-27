@@ -155,6 +155,11 @@ export function moduleGeometry(kind: Exclude<ModuleKind, 'core' | 'emitter'>): T
       piece(box(1.5, 0.5, 6), { at: [0, -1.6, 0.4], paint: PAINT.steel }),
       piece(box(1.5, 0.14, 4), { at: [0, 0, 0.6], glow: [0.9, 0.2, 0.08] }),
     ]);
+    default: return join([
+      piece(box(1.4, 1.0, 2.2), { at: [0, 0, 0.4], paint: PAINT.steel }),
+      piece(tube(0.28, 0.24, 3.2, 8), { at: [0, 0, -1.6], paint: PAINT.dark }),
+      piece(box(1.5, 0.16, 0.6), { at: [0, 0.58, 0.4], glow: c }),
+    ]);
   }
 }
 

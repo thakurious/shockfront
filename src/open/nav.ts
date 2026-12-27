@@ -7,6 +7,7 @@ import type { OpenView } from './openView';
 
 const s = new Vector2(), p = new Vector3();
 const far = (u: number) => { const m = u * M_PER_U; return m > 9950 ? `${Math.round(m / 1000).toLocaleString('en')} km` : m > 995 ? `${(m / 1000).toFixed(1)} km` : `${Math.round(m / 10) * 10} m`; };
+const fmtTTI = (sec: number) => { const s = Math.max(0, Math.ceil(sec)), m = Math.floor(s / 60), r = s % 60; return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`; };
 const KINDS = { wreck: 'Wreck', belt: 'Shattered rock', graveyard: 'Ship graveyard', canyon: 'Cleft', station: 'Dead port' } as const;
 
 /** Marks for places. Quiet on purpose: the nearest few, named only when you look their way. */
@@ -76,11 +77,28 @@ export class Nav {
       // Behind the low panoramic glare-shield.
       if (view.cockpit && s.y > H * 0.78) continue;
       const off = Math.hypot(s.x - W / 2, s.y - H / 2), look = off < 190;
-      g.globalAlpha = (fighting ? 0.35 : 1) * (look ? 1 : 0.55);
-      const r = look ? 7 : 5;
-      for (const [c, k] of [[CSS.under, 4], [CSS.bone, 1.5]] as const) { g.strokeStyle = c; g.lineWidth = k; g.beginPath(); g.moveTo(s.x, s.y - r); g.lineTo(s.x + r, s.y); g.lineTo(s.x, s.y + r); g.lineTo(s.x - r, s.y); g.closePath(); g.stroke(); }
-      if (look && !fighting) { this.text(x.visited ? x.name : KINDS[x.kind], s.x, s.y - 22, 14, CSS.bone); this.text(far(d), s.x, s.y + 20, 13, CSS.bone2, 'B612', 400); }
-      else this.text(far(d), s.x, s.y + 17, 12, CSS.bone2, 'B612', 400);
+      const tti = w.siteTTI(x), crit = tti > 0 && tti <= 90;
+      g.globalAlpha = (fighting ? 0.35 : 1) * (look || crit ? 1 : 0.58);
+      const r = look || crit ? 7 : 5;
+      const col = crit ? CSS.take : CSS.bone;
+      for (const [c, k] of [[CSS.under, 4], [col, crit ? 2.1 : 1.5]] as const) { g.strokeStyle = c; g.lineWidth = k; g.beginPath(); g.moveTo(s.x, s.y - r); g.lineTo(s.x + r, s.y); g.lineTo(s.x, s.y + r); g.lineTo(s.x - r, s.y); g.closePath(); g.stroke(); }
+      if (look && !fighting) {
+        this.text(x.visited ? x.name : KINDS[x.kind], s.x, s.y - 22, 14, col);
+        const sub = crit ? `${far(d)} · TTI ${fmtTTI(tti)} CRITICAL` : tti < 600 ? `${far(d)} · TTI ${fmtTTI(tti)}` : far(d);
+        this.text(sub, s.x, s.y + 20, 13, crit ? CSS.take : CSS.bone2, 'B612', crit ? 700 : 400);
+      } else {
+        this.text(crit ? `TTI ${fmtTTI(tti)}` : far(d), s.x, s.y + 17, 12, crit ? CSS.take : CSS.bone2, 'B612', crit ? 700 : 400);
+      }
+      g.globalAlpha = 1;
+    }
+    // Outer Heliopause Escape Gate landmark waypoint!
+    if (!w.escaped && view.project(p.copy(w.space.escapeGate.pos).sub(w.origin), s, W, H) && !(view.cockpit && s.y > H * 0.78)) {
+      const gd = w.space.escapeGate.pos.distanceTo(p.copy(w.player.pos).add(w.origin));
+      const r = 9;
+      g.globalAlpha = fighting ? 0.45 : 0.92;
+      for (const [c, k] of [[CSS.under, 4.5], [CSS.ice, 2.2]] as const) { g.strokeStyle = c; g.lineWidth = k; g.beginPath(); g.moveTo(s.x, s.y - r); g.lineTo(s.x + r, s.y); g.lineTo(s.x, s.y + r); g.lineTo(s.x - r, s.y); g.closePath(); g.stroke(); }
+      this.text('HELIOPAUSE GATE', s.x, s.y - 20, 13, CSS.ice);
+      this.text(far(gd), s.x, s.y + 20, 12, CSS.bone2, 'B612', 400);
       g.globalAlpha = 1;
     }
     if (w.travel === 'spool') this.text(w.jammed ? 'Burn lighting. Their drive is fouling yours' : 'Burn lighting', W / 2, H * 0.3, 18, CSS.ice, 'Saira Variable', 600);

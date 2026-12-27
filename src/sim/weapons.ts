@@ -1,6 +1,7 @@
 import { Vector3 } from 'three';
 import { T } from '../tuning';
-import type { Body, Enemy, Input, Mine, Module, Slot, WeaponKind } from './types';
+import { resolveStats, weaponMaxAmmo } from './arsenal';
+import type { Body, Enemy, Input, Mine, Module, Slot, WeaponKind, WeaponSpec } from './types';
 import { segHit, shove, type World } from './world';
 
 const a = new Vector3();
@@ -30,18 +31,18 @@ export function planMount(slots: readonly (Slot | null)[], kind: WeaponKind): Mo
   return spent >= 0 ? { slot: spent, action: 'replace' } : null;
 }
 
-export const mountShots = (kind: WeaponKind, charge: number) => Math.max(1, Math.round(T[kind].ammo * charge));
+export const mountShots = (kind: WeaponKind, charge: number, spec?: WeaponSpec) => Math.max(1, Math.round(weaponMaxAmmo(kind, spec) * charge));
 
 /** Put a torn-off weapon to use. Returns false if there's nowhere for it to go. */
 export function equip(w: World, o: Body): boolean {
-  const kind = o.weapon!, slots = w.player.slots, max = T[kind].ammo, ammo = mountShots(kind, o.charge);
+  const kind = o.weapon!, slots = w.player.slots, max = weaponMaxAmmo(kind, o.spec), ammo = mountShots(kind, o.charge, o.spec);
   const plan = planMount(slots, kind);
   if (!plan) return false;
   if (plan.action === 'replace') throwSlot(w, plan.slot);
   const same = slots[plan.slot];
   slots[plan.slot] = same
-    ? { ...same, ammo: Math.min(max, same.ammo + ammo) }
-    : { kind, ammo, max, cooldown: 0.15, charge: 0, heat: 0 };
+    ? { ...same, ammo: Math.min(same.max, same.ammo + ammo), spec: o.spec ?? same.spec }
+    : { kind, ammo, max, cooldown: 0.15, charge: 0, heat: 0, spec: o.spec };
   o.dead = true;
   o.held = false;
   w.emit({ t: 'equip', kind, slot: plan.slot });
@@ -82,7 +83,7 @@ export function updateWeapons(w: World, input: Input, dt: number) {
       if (pressed) { throwSlot(w, i); p.quiet = 0.25; }
       continue;
     }
-    const side = SIDE[i], hot = isHot(s), boost = hot ? T.heat.damage : 1;
+    const side = SIDE[i], hot = isHot(s), boost = hot ? T.heat.damage : 1, st = resolveStats(s.kind, s.spec);
     let fired = false;
     if (s.kind === 'rail') {
       if (held && s.cooldown <= 0) {
@@ -90,32 +91,57 @@ export function updateWeapons(w: World, input: Input, dt: number) {
         p.quiet = 0.2;
       } else if (released && s.charge > 0.3) {
         const from = muzzlePos(w, side).clone();
-        const pick = w.pickModule(T.aim.railAssistDeg, T.rail.length);
+        const pick = w.pickModule(T.aim.railAssistDeg, st.range);
         dir.subVectors(pick ? pick.module.world : w.aimPoint(a), from).normalize();
-        fireRail(w, from, dir, 0, s.charge, boost);
-        p.vel.addScaledVector(w.fwd, -T.rail.recoil * s.charge);
-        s.cooldown = 0.25;
+        fireRail(w, from, dir, 0, s.charge, boost, s.spec);
+        p.vel.addScaledVector(w.fwd, -st.recoil * s.charge);
+        s.cooldown = st.cooldown;
         s.charge = 0;
         fired = true;
       } else if (!held) s.charge = 0;
     } else if (held && s.cooldown <= 0) {
-      if (s.kind === 'flak') {
-        const from = muzzlePos(w, side).clone();
-        dir.subVectors(w.aimPoint(a), from).normalize();
-        fireFlak(w, from, dir, p.vel, 0, boost);
-        p.vel.addScaledVector(w.fwd, -T.flak.recoil);
-        s.cooldown = T.flak.cooldown;
-      } else {
-        const from = muzzlePos(w, side).clone();
-        dir.subVectors(w.aimPoint(a), from).normalize();
-        launchMine(w, from, a.copy(dir).multiplyScalar(T.mine.speed).addScaledVector(p.vel, 0.6), 0, boost);
-        s.cooldown = T.mine.cooldown;
+      const from = muzzlePos(w, side).clone();
+      dir.subVectors(w.aimPoint(a, st.range), from).normalize();
+      switch (s.kind) {
+        case 'flak':
+          fireFlak(w, from, dir, p.vel, 0, boost, { pellets: st.pellets, speed: st.speed, life: st.life, spread: st.spread, damage: st.damage, spec: s.spec });
+          p.vel.addScaledVector(w.fwd, -st.recoil);
+          break;
+        case 'mine':
+          launchMine(w, from, a.copy(dir).multiplyScalar(st.speed).addScaledVector(p.vel, 0.6), 0, boost);
+          break;
+        case 'rotary':
+        case 'repeater':
+        case 'harpoon':
+          fireKinetic(w, from, dir, p.vel, 0, s.kind, boost, s.spec);
+          p.vel.addScaledVector(w.fwd, -st.recoil);
+          break;
+        case 'swarm':
+          fireSwarm(w, from, dir, p.vel, 0, boost, s.spec);
+          p.vel.addScaledVector(w.fwd, -st.recoil);
+          break;
+        case 'mortar':
+          fireMortar(w, from, dir, p.vel, 0, boost, s.spec);
+          p.vel.addScaledVector(w.fwd, -st.recoil);
+          break;
+        case 'lance': {
+          const pick = w.pickModule(3.4, st.range);
+          if (pick) dir.subVectors(pick.module.world, from).normalize();
+          fireLance(w, from, dir, 0, boost, s.spec);
+          p.vel.addScaledVector(w.fwd, -st.recoil);
+          break;
+        }
+        case 'arc':
+          fireArc(w, from, dir, 0, boost, s.spec);
+          p.vel.addScaledVector(w.fwd, -st.recoil);
+          break;
       }
+      s.cooldown = st.cooldown;
       fired = true;
     }
     if (fired) {
       p.quiet = 0.25;
-      s.heat = Math.min(1, s.heat + T.heat[s.kind]);
+      s.heat = Math.min(1, s.heat + st.heat);
       s.ammo = Math.max(0, s.ammo - (hot ? 2 : 1));
       if (s.ammo <= 0) {
         s.charge = 0;
@@ -149,15 +175,17 @@ export function firePulse(w: World, input: Input, dt: number) {
   w.emit({ t: 'pulse', pos: from.clone(), dir: dir.clone() });
 }
 
-export function fireFlak(w: World, from: Vector3, d: Vector3, inherit: Vector3, owner: number, boost = 1, o?: { pellets: number; speed: number; life: number; spread: number }) {
+export function fireFlak(w: World, from: Vector3, d: Vector3, inherit: Vector3, owner: number, boost = 1, o?: { pellets: number; speed: number; life: number; spread: number; damage?: number; spec?: WeaponSpec }) {
   const f = T.flak, r = T.raider, mine = owner === 0;
+  const st = o?.spec ? resolveStats('flak', o.spec) : null;
   const count = o?.pellets ?? (mine ? f.pellets : r.pellets), spread = o?.spread ?? (mine ? f.spread : r.spread), speed = o?.speed ?? (mine ? f.speed : r.pelletSpeed * (1 + 0.45 * w.threat));
   for (let i = 0; i < count; i++) {
     w.randomDir(c).multiplyScalar(spread * Math.sqrt(w.rng.next())).add(d).normalize();
     w.shots.push({
       pos: from.clone(), vel: c.clone().multiplyScalar(speed * w.rng.range(0.9, 1.1)).addScaledVector(inherit, mine ? 1 : 0.35),
       life: (o?.life ?? (mine ? f.life : r.pelletLife)) * w.rng.range(0.85, 1.15),
-      damage: mine ? f.damage * boost : r.pelletDamage, owner, kind: 'pellet', target: null,
+      damage: mine ? (o?.damage ?? f.damage) * boost : r.pelletDamage, owner, kind: 'pellet', target: null,
+      payload: o?.spec?.payload, ricochet: st?.ricochet, knockback: st?.knockback, siphon: st?.siphon,
     });
   }
   if (mine) {
@@ -172,15 +200,158 @@ export function fireFlak(w: World, from: Vector3, d: Vector3, inherit: Vector3, 
       }
     }
   }
-  w.emit({ t: 'flak', pos: from.clone(), dir: d.clone(), owner, hot: boost > 1 });
+  w.emit({ t: 'flak', pos: from.clone(), dir: d.clone(), owner, hot: boost > 1, weapon: 'flak' });
+}
+
+/** Kinetic stream / precision / heavy armor-cracking bolt weapons (`rotary`, `repeater`, `harpoon`). */
+export function fireKinetic(w: World, from: Vector3, d: Vector3, inherit: Vector3, owner: number, kind: 'rotary' | 'repeater' | 'harpoon', boost = 1, spec?: WeaponSpec) {
+  const st = resolveStats(kind, spec), mine = owner === 0;
+  const count = st.pellets;
+  for (let i = 0; i < count; i++) {
+    w.randomDir(c).multiplyScalar(st.spread * Math.sqrt(w.rng.next())).add(d).normalize();
+    const speed = mine ? st.speed : (kind === 'harpoon' ? 185 : 138) * (1 + 0.35 * w.threat);
+    w.shots.push({
+      pos: from.clone(), vel: c.clone().multiplyScalar(speed).addScaledVector(inherit, mine ? 0.85 : 0.3),
+      life: mine ? st.life : 1.15, damage: mine ? st.damage * boost : kind === 'harpoon' ? 11 : kind === 'repeater' ? 4.8 : 3.4,
+      owner, kind, target: mine && kind !== 'rotary' ? w.assist?.module ?? null : null,
+      payload: spec?.payload ?? (kind === 'harpoon' ? 'ap' : undefined),
+      ricochet: st.ricochet, knockback: kind === 'harpoon' ? Math.max(2.6, st.knockback * 1.6) : st.knockback, siphon: st.siphon,
+    });
+  }
+  w.emit({ t: 'flak', pos: from.clone(), dir: d.clone(), owner, hot: boost > 1, weapon: kind });
+}
+
+/** Salvo of corkscrewing homing micro-missiles (`swarm`). */
+export function fireSwarm(w: World, from: Vector3, d: Vector3, inherit: Vector3, owner: number, boost = 1, spec?: WeaponSpec) {
+  const st = resolveStats('swarm', spec), mine = owner === 0;
+  const target = mine ? (w.assist?.enemy ?? w.enemies.filter((e) => !e.dead && e.pos.distanceTo(from) < st.range).sort((x, y) => x.pos.distanceTo(from) - y.pos.distanceTo(from))[0] ?? null) : null;
+  const count = mine ? st.pellets : Math.min(3, st.pellets);
+  for (let i = 0; i < count; i++) {
+    w.randomDir(c).multiplyScalar(st.spread).add(d).normalize();
+    const speed = mine ? st.speed : 112;
+    w.shots.push({
+      pos: from.clone(), vel: c.clone().multiplyScalar(speed * w.rng.range(0.88, 1.12)).addScaledVector(inherit, mine ? 0.65 : 0.25),
+      life: (mine ? st.life : 1.35) * w.rng.range(0.88, 1.15), damage: mine ? st.damage * boost : 4.2,
+      owner, kind: 'missile', target: mine ? w.assist?.module ?? null : null, homing: target,
+      payload: spec?.payload, knockback: st.knockback, siphon: st.siphon,
+    });
+  }
+  w.emit({ t: 'flak', pos: from.clone(), dir: d.clone(), owner, hot: boost > 1, weapon: 'swarm' });
+}
+
+/** Superheated slow plasma orb with large splash blast (`mortar`). */
+export function fireMortar(w: World, from: Vector3, d: Vector3, inherit: Vector3, owner: number, boost = 1, spec?: WeaponSpec) {
+  const st = resolveStats('mortar', spec), mine = owner === 0;
+  for (let i = 0; i < st.pellets; i++) {
+    w.randomDir(c).multiplyScalar(st.spread).add(d).normalize();
+    w.shots.push({
+      pos: from.clone(), vel: c.clone().multiplyScalar(mine ? st.speed : 96).addScaledVector(inherit, mine ? 0.7 : 0.25),
+      life: mine ? st.life : 1.65, damage: mine ? st.damage * boost : 14, owner, kind: 'mortar', target: null,
+      blast: (mine ? st.blastRadius : 22) * (boost > 1 ? 1.2 : 1), payload: spec?.payload ?? 'incendiary', knockback: st.knockback, siphon: st.siphon,
+    });
+  }
+  w.emit({ t: 'flak', pos: from.clone(), dir: d.clone(), owner, hot: boost > 1, weapon: 'mortar' });
+}
+
+/** Searing instant thermal cutting beam (`lance`) — slices armor plates & capital hulls cleanly. */
+export function fireLance(w: World, from: Vector3, d: Vector3, owner: number, boost = 1, spec?: WeaponSpec) {
+  const st = resolveStats('lance', spec), mine = owner === 0;
+  const end = from.clone().addScaledVector(d, st.range);
+  let bestT = 1, hitEnemy: Enemy | null = null, hitMod: Module | null = null, hitPlayer = false, hitRock = false;
+  for (const r of w.asteroids) {
+    const t = segHit(from, end, r.pos, r.radius);
+    if (t >= 0 && t < bestT) { bestT = t; hitRock = true; }
+  }
+  for (const e of w.enemies) {
+    if (e.dead || e.id === owner || segHit(from, end, e.pos, e.reach + 3) < 0) continue;
+    for (const m of e.modules) {
+      const t = segHit(from, end, m.world, m.radius + 1.4);
+      if (t >= 0 && t < bestT) { bestT = t; hitEnemy = e; hitMod = m; hitRock = false; }
+    }
+    for (const h of e.hull ?? []) {
+      const t = segHit(from, end, h.world, h.r * 0.92);
+      if (t >= 0 && t < bestT) { bestT = t; hitEnemy = e; hitMod = e.modules.find((m) => m.kind === 'core') ?? null; hitRock = false; }
+    }
+  }
+  if (!mine && !w.player.dead) {
+    const t = segHit(from, end, w.player.pos, T.player.radius + 0.6);
+    if (t >= 0 && t < bestT) { bestT = t; hitPlayer = true; hitEnemy = hitMod = null; hitRock = false; }
+  }
+  const hitPos = from.clone().lerp(end, bestT);
+  if (hitPlayer) w.hurtPlayer(11 * boost, from, 'rail');
+  else if (hitEnemy && hitMod) {
+    w.hitModule(hitEnemy, hitMod, st.damage * boost, mine, 'lance', spec?.payload ?? 'incendiary');
+    if (mine && st.siphon > 0) w.giveShield(st.siphon);
+  }
+  if (bestT < 1) {
+    w.emit({ t: 'spark', pos: hitPos.clone(), dir: d.clone().negate(), kind: hitRock ? 'rock' : hitPlayer ? 'shield' : 'hull', on: hitEnemy?.id, by: 'lance', mine });
+  }
+  w.emit({ t: 'rail', path: [from.clone(), hitPos], owner, power: 0.72 * boost, hot: boost > 1, beam: 'lance' });
+}
+
+/** Chaining EMP arc discharger (`arc`) — leaps between nearby enemies & strips shields/emitters. */
+export function fireArc(w: World, from: Vector3, d: Vector3, owner: number, boost = 1, spec?: WeaponSpec) {
+  const st = resolveStats('arc', spec), mine = owner === 0;
+  const path: Vector3[] = [from.clone()];
+  const hit = new Set<number>();
+  let cur = from.clone();
+  if (mine) {
+    // Primary target near crosshair cone, then chain up to 2 nearby hostiles!
+    let first: { enemy: Enemy; module: Module } | null = w.pickModule(12, st.range);
+    if (!first) {
+      let bestD = st.range;
+      for (const e of w.enemies) {
+        if (e.dead) continue;
+        const dd = e.pos.distanceTo(from);
+        if (dd < bestD && a.subVectors(e.pos, from).normalize().dot(d) > 0.82) {
+          bestD = dd; first = { enemy: e, module: e.modules.find((m) => m.kind === 'emitter') ?? e.modules[0] };
+        }
+      }
+    }
+    if (first) {
+      let target: { enemy: Enemy; module: Module } | null = first;
+      for (let hop = 0; hop < 3 && target; hop++) {
+        const { enemy, module } = target;
+        hit.add(enemy.id);
+        const hopPos = module.world.clone();
+        // Add jagged midpoint vertex so the lightning bolt crackles across space!
+        const mid = cur.clone().lerp(hopPos, 0.5).addScaledVector(w.randomDir(c), Math.min(14, cur.distanceTo(hopPos) * 0.14));
+        path.push(mid, hopPos);
+        w.hitModule(enemy, module, st.damage * boost * (1 - hop * 0.22), true, 'arc', spec?.payload ?? 'emp');
+        if (st.siphon > 0) w.giveShield(st.siphon * 0.6);
+        w.emit({ t: 'spark', pos: hopPos.clone(), dir: a.subVectors(cur, hopPos).normalize().clone(), kind: 'hull', on: enemy.id, by: 'arc', mine: true });
+        cur = hopPos;
+        // Find next closest enemy within 135u
+        let next: Enemy | null = null, best = 135;
+        for (const o of w.enemies) {
+          if (o.dead || hit.has(o.id)) continue;
+          const dd = o.pos.distanceTo(cur);
+          if (dd < best) { best = dd; next = o; }
+        }
+        target = next ? { enemy: next, module: next.modules.find((m) => m.kind === 'emitter') ?? next.modules[0] } : null;
+      }
+    } else {
+      const tip = from.clone().addScaledVector(d, st.range * 0.72);
+      path.push(from.clone().lerp(tip, 0.5).addScaledVector(w.randomDir(c), 9), tip);
+    }
+  } else {
+    // Enemy arc discharges along its aimed direction — dodging sideways avoids it cleanly!
+    const tip = from.clone().addScaledVector(d, st.range * 0.75);
+    const hitT = !w.player.dead ? segHit(from, tip, w.player.pos, T.player.radius + 1.4) : -1;
+    const end = hitT >= 0 ? from.clone().lerp(tip, hitT) : tip;
+    path.push(from.clone().lerp(end, 0.5).addScaledVector(w.randomDir(c), 7), end);
+    if (hitT >= 0) w.hurtPlayer(11 * boost, from, 'flak');
+  }
+  w.emit({ t: 'rail', path, owner, power: 0.85 * boost, hot: boost > 1, beam: 'arc' });
 }
 
 /** Walks the shot forward in short segments so gravity mines can bend it. */
-export function fireRail(w: World, from: Vector3, d: Vector3, owner: number, power: number, boost = 1) {
+export function fireRail(w: World, from: Vector3, d: Vector3, owner: number, power: number, boost = 1, spec?: WeaponSpec) {
   w.hullHits.clear();
+  const st = resolveStats('rail', spec);
   const step = 6, path = [from.clone()], heading = d.clone(), at = from.clone(), next = new Vector3();
   const hit = new Set<Module | Body | 'player'>();
-  for (let i = 0; i < T.rail.length / step; i++) {
+  for (let i = 0; i < st.range / step; i++) {
     for (const m of w.mines) {
       if (m.arm > 0 || m.dead) continue;
       a.subVectors(m.pos, at);
@@ -201,11 +372,12 @@ export function fireRail(w: World, from: Vector3, d: Vector3, owner: number, pow
         if (hit.has(m) || into < 0) continue;
         hit.add(m);
         w.emit({ t: 'spark', pos: at.clone().lerp(next, into), dir: heading.clone().negate(), kind: 'hull', on: e.id, by: 'rail', mine: owner === 0 });
-        w.hitModule(e, m, T.rail.damage * power * boost, owner === 0, 'rail');
-        e.vel.addScaledVector(heading, shove(e, 25, 4));
+        w.hitModule(e, m, st.damage * power * boost, owner === 0, 'rail', spec?.payload);
+        if (owner === 0 && st.siphon > 0) w.giveShield(st.siphon);
+        e.vel.addScaledVector(heading, shove(e, 25, 4) * st.knockback);
       }
       // A great hull stops it dead.
-      for (const b of e.hull ?? []) { const t = segHit(at, next, b.world, b.r * 0.9); if (t < 0 || t >= stop) continue; stop = t; wall = e.id; if (!w.hullHits.has(e.id)) { w.hullHits.add(e.id); w.hitModule(e, e.modules.find((m) => m.kind === 'core')!, T.rail.damage * power * boost * 0.35, owner === 0, 'rail'); } }
+      for (const b of e.hull ?? []) { const t = segHit(at, next, b.world, b.r * 0.9); if (t < 0 || t >= stop) continue; stop = t; wall = e.id; if (!w.hullHits.has(e.id)) { w.hullHits.add(e.id); w.hitModule(e, e.modules.find((m) => m.kind === 'core')!, st.damage * power * boost * 0.35, owner === 0, 'rail', spec?.payload); } }
     }
     for (const o of w.bodies) {
       if (o.dead || o.held || hit.has(o) || segHit(at, next, o.pos, o.radius + 0.6) < 0) continue;
@@ -225,7 +397,7 @@ export function fireRail(w: World, from: Vector3, d: Vector3, owner: number, pow
     at.copy(next);
     path.push(at.clone());
   }
-  w.emit({ t: 'rail', path, owner, power, hot: boost > 1 });
+  w.emit({ t: 'rail', path, owner, power, hot: boost > 1, beam: 'rail' });
 }
 
 export function launchMine(w: World, from: Vector3, vel: Vector3, owner: number, power = 1) {
@@ -270,16 +442,24 @@ export function updateShots(w: World, dt: number) {
   const p = w.player;
   for (const s of w.shots) {
     if ((s.life -= dt) <= 0) continue;
-    if (s.target && s.kind === 'pulse') {
+    // Guided pulses & homing swarm micro-missiles curve smoothly toward targets.
+    if (s.kind === 'missile') {
+      const goal = s.owner === 0 ? (s.homing && !s.homing.dead ? s.homing.pos : s.target?.world ?? null) : (!p.dead ? p.pos : null);
+      if (goal) {
+        const speed = s.vel.length();
+        a.subVectors(goal, s.pos).normalize();
+        s.vel.addScaledVector(a, speed * (s.owner === 0 ? 5.2 : 1.35) * dt).setLength(speed);
+      }
+    } else if (s.target && (s.kind === 'pulse' || s.kind === 'repeater')) {
       const speed = s.vel.length();
       a.subVectors(s.target.world, s.pos).normalize();
-      s.vel.addScaledVector(a, speed * 4 * dt).setLength(speed);
+      s.vel.addScaledVector(a, speed * (s.kind === 'pulse' ? 4 : 2.2) * dt).setLength(speed);
     }
     b.copy(s.pos).addScaledVector(s.vel, dt);
-    let t = 2, enemy: Enemy | null = null, module: Module | null = null, rock = false, body: Body | null = null, player = false;
+    let t = 2, enemy: Enemy | null = null, module: Module | null = null, rock: { pos: Vector3; radius: number } | null = null, body: Body | null = null, player = false;
     for (const r of w.asteroids) {
       const h = segHit(s.pos, b, r.pos, r.radius);
-      if (h >= 0 && h < t) { t = h; rock = true; }
+      if (h >= 0 && h < t) { t = h; rock = r; }
     }
     for (const e of w.enemies) {
       if (e.dead || e.id === s.owner || segHit(s.pos, b, e.pos, e.reach + 2) < 0) continue;
@@ -287,29 +467,47 @@ export function updateShots(w: World, dt: number) {
       const only = s.kind === 'pulse' && s.target && e.modules.includes(s.target) ? s.target : null;
       for (const m of e.modules) {
         if (only && m !== only) continue;
-        const h = segHit(s.pos, b, m.world, m.radius + 0.35);
-        if (h >= 0 && h < t) { t = h; enemy = e; module = m; rock = false; }
+        const h = segHit(s.pos, b, m.world, m.radius + (s.kind === 'mortar' ? 1.8 : 0.35));
+        if (h >= 0 && h < t) { t = h; enemy = e; module = m; rock = null; }
       }
       // Guided pulses go for the part you picked; anything else spends itself on the plating.
-      if (!only) for (const o of e.hull ?? []) { const h = segHit(s.pos, b, o.world, o.r * 0.95); if (h >= 0 && h < t) { t = h; enemy = e; module = null; rock = false; } }
+      if (!only) for (const o of e.hull ?? []) { const h = segHit(s.pos, b, o.world, o.r * 0.95); if (h >= 0 && h < t) { t = h; enemy = e; module = null; rock = null; } }
     }
     for (const o of w.bodies) {
       if (o.dead || o.held || o.weapon || o.thrown > 0) continue;
       const h = segHit(s.pos, b, o.pos, o.radius);
-      if (h >= 0 && h < t) { t = h; body = o; enemy = module = null; rock = false; }
+      if (h >= 0 && h < t) { t = h; body = o; enemy = module = null; rock = null; }
     }
     if (s.owner !== 0 && !p.dead) {
-      const h = segHit(s.pos, b, p.pos, T.player.radius);
-      if (h >= 0 && h < t) { t = h; player = true; enemy = module = body = null; rock = false; }
+      const h = segHit(s.pos, b, p.pos, T.player.radius + (s.kind === 'mortar' ? 1.2 : 0));
+      if (h >= 0 && h < t) { t = h; player = true; enemy = module = body = null; rock = null; }
     }
     if (t > 1) { s.pos.copy(b); continue; }
     s.pos.lerp(b, t);
+    // Ricochet barrel mod bounces off asteroids cleanly!
+    if (rock && s.ricochet && s.ricochet > 0) {
+      s.ricochet--;
+      const n = a.subVectors(s.pos, rock.pos).normalize();
+      s.vel.reflect(n);
+      s.pos.addScaledVector(n, 0.5);
+      w.emit({ t: 'spark', pos: s.pos.clone(), dir: n.clone(), kind: 'rock', by: s.kind, mine: s.owner === 0 });
+      continue;
+    }
     s.life = 0;
     dir.copy(s.vel).normalize().negate();
-    if (player) w.hurtPlayer(s.damage, c.copy(s.pos).addScaledVector(dir, 20), 'flak');
-    else if (enemy && module) w.hitModule(enemy, module, s.damage, s.owner === 0, s.kind);
-    else if (enemy) w.hitModule(enemy, enemy.modules.find((m) => m.kind === 'core')!, s.damage * 0.12, s.owner === 0, s.kind);
-    else if (body) body.vel.addScaledVector(s.vel, 0.02);
+    if (s.blast && s.blast > 0) {
+      w.blast(s.pos, s.blast, s.damage, s.owner === 0, 'mortar', s.payload);
+    } else if (player) {
+      w.hurtPlayer(s.damage, c.copy(s.pos).addScaledVector(dir, 20), 'flak');
+    } else if (enemy && module) {
+      w.hitModule(enemy, module, s.damage, s.owner === 0, s.kind, s.payload);
+      if (s.owner === 0 && s.siphon && s.siphon > 0) w.giveShield(s.siphon);
+      if (s.knockback && s.knockback > 1) enemy.vel.addScaledVector(dir, -shove(enemy, 14, 3) * s.knockback);
+    } else if (enemy) {
+      w.hitModule(enemy, enemy.modules.find((m) => m.kind === 'core')!, s.damage * 0.12, s.owner === 0, s.kind, s.payload);
+    } else if (body) {
+      body.vel.addScaledVector(s.vel, 0.02);
+    }
     w.emit({ t: 'spark', pos: s.pos.clone(), dir: dir.clone(), kind: rock || body ? 'rock' : player ? 'shield' : 'hull', on: enemy?.id, by: s.kind, mine: s.owner === 0 });
   }
   w.shots = w.shots.filter((s) => s.life > 0);

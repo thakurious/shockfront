@@ -8,9 +8,18 @@ const PATHS = {
   flak: '<path d="M4 4h16v16H4z"/><circle cx="8.8" cy="8.8" r="2.1"/><circle cx="15.2" cy="8.8" r="2.1"/><circle cx="8.8" cy="15.2" r="2.1"/><circle cx="15.2" cy="15.2" r="2.1"/>',
   // The core and the four clamps that hold it.
   mine: '<circle cx="12" cy="12" r="3.6"/><path d="M12 2v3.5M12 18.5V22M2 12h3.5M18.5 12H22"/><path d="M6.2 6.2 8 8M17.8 6.2 16 8M6.2 17.8 8 16M17.8 17.8 16 16"/>',
+  rotary: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="7.5" r="1.4"/><circle cx="16" cy="10" r="1.4"/><circle cx="16" cy="14" r="1.4"/><circle cx="12" cy="16.5" r="1.4"/><circle cx="8" cy="14" r="1.4"/><circle cx="8" cy="10" r="1.4"/>',
+  swarm: '<path d="M4 5h16v14H4z"/><path d="M8 9h2v2H8zM11 9h2v2h-2zM14 9h2v2h-2zM8 13h2v2H8zM11 13h2v2h-2zM14 13h2v2h-2z"/>',
+  lance: '<path d="M2 12h20M4 8l4 4-4 4M11 9h9M11 15h9"/>',
+  arc: '<path d="M13 2 5 13h6l-1 9 9-11h-6z"/>',
+  mortar: '<circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="3"/><path d="M12 2v2.5M12 19.5V22"/>',
+  repeater: '<path d="M3 9h14M3 15h14M17 7l4 2-4 2M17 13l4 2-4 2"/>',
+  harpoon: '<path d="M3 12h16M15 7l6 5-6 5M7 9l2 3-2 3"/>',
   plate: '<path d="M6 3h12l2 9-2 9H6l-2-9z"/><path d="M8.5 7.5h7M8.5 16.5h7"/>',
   core: '<path d="M12 3l7.8 4.5v9L12 21l-7.8-4.5v-9z"/><circle cx="12" cy="12" r="2.6"/>',
   raider: '<path d="M10.5 3h3v6.5l8 3v5.5l-6.5-2L12 20.5 9 16l-6.5 2v-5.5l8-3z"/>',
+  interceptor: '<path d="M12 2l2.5 8 7.5-2v5l-7 3.5L12 22l-3-5.5-7-3.5V8l7.5 2z"/>',
+  gunship: '<path d="M9 3h6l2 5h4v9h-4l-2 4H9l-2-4H3V8h4z"/><path d="M9 9h6v6H9z"/>',
   hulk: '<path d="M9 2.5h6l2 5v11l-2 3H9l-2-3v-11z"/><path d="M7 8H3v8h4M17 8h4v8h-4M10 7.5h4"/>',
   // The rest of the fleet, all seen from above, bow up.
   lancer: '<path d="M11 1.5h2v11h-2z"/><path d="M9.5 11h5l1 7.5-3.5 3-3.5-3z"/><path d="M9.5 13.5 4 16.5v3l5-1.5M14.5 13.5l5.5 3v3l-5-1.5"/>',
@@ -47,6 +56,16 @@ export function iconPath(name: IconName): Path2D {
   return p;
 }
 
-export const PART_NAMES: Record<ModuleKind, string> = { rail: 'Railgun', flak: 'Flak cannon', mine: 'Grav mine', plate: 'Armour plate', core: 'Reactor', emitter: 'Shield emitter' };
-export const SHIP_NAMES: Record<EnemyType, [one: string, many: string]> = { raider: ['Raider', 'Raiders'], hulk: ['Hulk', 'Hulks'], lancer: ['Lancer', 'Lancers'], sapper: ['Sapper', 'Sappers'], warden: ['Warden', 'Wardens'], capital: ['Capital ship', 'Capital ships'] };
+export const PART_NAMES: Record<ModuleKind, string> = {
+  rail: 'Railgun', flak: 'Flak cannon', mine: 'Grav mine',
+  rotary: 'Rotary cannon', swarm: 'Swarm pod', lance: 'Thermal lance', arc: 'Arc discharger',
+  mortar: 'Plasma mortar', repeater: 'Pulse repeater', harpoon: 'Kinetic harpoon',
+  plate: 'Armour plate', core: 'Reactor', emitter: 'Shield emitter',
+};
+export const SHIP_NAMES: Record<EnemyType, [one: string, many: string]> = {
+  raider: ['Raider', 'Raiders'], interceptor: ['Interceptor', 'Interceptors'],
+  gunship: ['Gunship', 'Gunships'], hulk: ['Hulk', 'Hulks'],
+  lancer: ['Lancer', 'Lancers'], sapper: ['Sapper', 'Sappers'],
+  warden: ['Warden', 'Wardens'], capital: ['Capital ship', 'Capital ships'],
+};
 export const plural = (n: number, [one, many]: readonly [string, string]) => `${n} ${n === 1 ? one : many}`;

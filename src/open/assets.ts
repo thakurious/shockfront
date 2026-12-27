@@ -3,7 +3,7 @@ import { float, normalView, normalize, positionViewDirection } from 'three/tsl';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { fighter } from '../forge/fighter';
-import { flak, mine, mineShell, plate, rail } from '../forge/guns';
+import { arc, flak, harpoon, lance, mine, mineShell, mortar, plate, rail, repeater, rotary, swarm } from '../forge/guns';
 import { emitter } from '../forge/hunters';
 import { breakUp } from '../forge/shatter';
 import type { Piece } from './debris';
@@ -11,7 +11,7 @@ import { shapeOf } from '../sim/rockShape';
 import { toGeometry, toPieces } from './forged';
 import { loadScans, type Scans } from './surface';
 
-type Part = 'flak' | 'rail' | 'mine' | 'mineShell' | 'plate' | 'emitter';
+type Part = 'flak' | 'rail' | 'mine' | 'rotary' | 'swarm' | 'lance' | 'arc' | 'mortar' | 'repeater' | 'harpoon' | 'mineShell' | 'plate' | 'emitter';
 export interface Assets {
   player: THREE.BufferGeometry; playerPieces: Piece[];
   parts: Record<Part, THREE.BufferGeometry>;
@@ -71,7 +71,12 @@ export async function loadAssets(aniso: number): Promise<Assets> {
   return {
     rock, metal,
     player: toGeometry(ship), playerPieces: toPieces(breakUp(ship, 12, 3)),
-    parts: { flak: toGeometry(flak()), rail: toGeometry(rail()), mine: toGeometry(mine()), mineShell: toGeometry(mineShell()), plate: toGeometry(plate()), emitter: toGeometry(emitter()) },
+    parts: {
+      flak: toGeometry(flak()), rail: toGeometry(rail()), mine: toGeometry(mine()),
+      rotary: toGeometry(rotary()), swarm: toGeometry(swarm()), lance: toGeometry(lance()),
+      arc: toGeometry(arc()), mortar: toGeometry(mortar()), repeater: toGeometry(repeater()), harpoon: toGeometry(harpoon()),
+      mineShell: toGeometry(mineShell()), plate: toGeometry(plate()), emitter: toGeometry(emitter()),
+    },
     cabin: { cockpit: merge(cockpit), stick: merge(stick), lever: merge(lever) },
   };
 }

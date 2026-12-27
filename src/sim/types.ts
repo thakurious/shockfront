@@ -2,8 +2,21 @@ import type { Quaternion, Vector3 } from 'three';
 import type { SectorKind } from './sectors';
 import type { HullClass, RegionKind } from './space';
 
-export type WeaponKind = 'rail' | 'flak' | 'mine';
+export type WeaponKind = 'rail' | 'flak' | 'mine' | 'rotary' | 'swarm' | 'lance' | 'arc' | 'mortar' | 'repeater' | 'harpoon';
 export type ModuleKind = WeaponKind | 'core' | 'plate' | 'emitter';
+export type BarrelMod = 'standard' | 'twin' | 'burst' | 'choke' | 'scatter' | 'overclock' | 'ricochet';
+export type PayloadMod = 'standard' | 'incendiary' | 'cryo' | 'emp' | 'ap' | 'concussive';
+export type MakerId = 'vanguard' | 'kestrel' | 'aegis' | 'corsair';
+
+export interface WeaponSpec {
+  kind: WeaponKind;
+  barrel: BarrelMod;
+  payload: PayloadMod;
+  maker: MakerId;
+  seed: number;
+  overclocked?: boolean;
+  tag: string;
+}
 
 /** One entry per weapon mount: inner left, inner right, outer left, outer right. */
 export type Four<T> = [T, T, T, T];
@@ -38,9 +51,11 @@ export interface Module {
   /** Big ships only: which way it looks out of the hull, and seconds until this gun fires again. */
   out?: Vector3;
   cd?: number;
+  /** Optional procedural weapon blueprint (Open Space 10-chassis modular arsenal). */
+  spec?: WeaponSpec;
 }
 
-export type EnemyType = 'raider' | 'lancer' | 'sapper' | 'warden' | 'hulk' | 'capital';
+export type EnemyType = 'raider' | 'lancer' | 'sapper' | 'warden' | 'interceptor' | 'gunship' | 'hulk' | 'capital';
 /** How a capital ship fights: walls of flak from its sides, wings of raiders, or one enormous gun along its spine. */
 export type CapitalStyle = 'broadside' | 'carrier' | 'lance';
 export interface Capital { name: string; style: CapitalStyle; cls: HullClass; length: number; girth: number }
@@ -81,6 +96,10 @@ export interface Enemy {
   capital: Capital | null;
   /** A hull too long to be one ball. */
   hull: { at: Vector3; world: Vector3; r: number }[] | null;
+  /** Status timers from procedural payloads (incendiary burn DoT, cryo chill slow, EMP stall). */
+  burn?: number;
+  chill?: number;
+  emp?: number;
 }
 
 /** A loose physical thing: wreckage, a torn-off module, or a thrown bomb. */
@@ -94,6 +113,7 @@ export interface Body {
   radius: number;
   life: number;
   weapon: WeaponKind | null;
+  spec?: WeaponSpec;
   charge: number; // fraction of ammo left if it's a weapon
   held: boolean;
   thrown: number; // seconds left during which it deals throw damage
@@ -108,8 +128,18 @@ export interface Shot {
   life: number;
   damage: number;
   owner: number; // 0 = player, otherwise enemy id
-  kind: 'pulse' | 'pellet';
+  kind: 'pulse' | 'pellet' | 'rotary' | 'missile' | 'mortar' | 'repeater' | 'harpoon';
   target: Module | null;
+  /** Optional target enemy for homing micro-missiles. */
+  homing?: Enemy | null;
+  /** Splash blast radius on impact (plasma mortar). */
+  blast?: number;
+  /** Remaining bounces on asteroid/hull impact. */
+  ricochet?: number;
+  /** Payload effects. */
+  payload?: PayloadMod;
+  knockback?: number;
+  siphon?: number;
 }
 
 export interface Mine {
@@ -137,6 +167,7 @@ export interface Slot {
   cooldown: number;
   charge: number;
   heat: number; // 0..1
+  spec?: WeaponSpec;
 }
 
 /** A jump ring at the far end of a sector, and where it leads. */
@@ -182,13 +213,13 @@ export type HurtCause = 'flak' | 'rail' | 'mine' | 'ram' | 'rock' | 'front';
 /** Things that happened during a step. Rendering, sound and UI react to these. */
 export type SimEvent =
   | { t: 'pulse'; pos: Vector3; dir: Vector3 }
-  | { t: 'flak'; pos: Vector3; dir: Vector3; owner: number; hot: boolean }
-  | { t: 'rail'; path: Vector3[]; owner: number; power: number; hot: boolean }
+  | { t: 'flak'; pos: Vector3; dir: Vector3; owner: number; hot: boolean; weapon?: WeaponKind }
+  | { t: 'rail'; path: Vector3[]; owner: number; power: number; hot: boolean; beam?: 'rail' | 'lance' | 'arc' }
   | { t: 'mineLaunch'; pos: Vector3; owner: number }
   | { t: 'mineArm'; pos: Vector3 }
-  | { t: 'blast'; pos: Vector3; radius: number; kind: 'mine' | 'bomb' }
+  | { t: 'blast'; pos: Vector3; radius: number; kind: 'mine' | 'bomb' | 'mortar' }
   /** Something struck something. `dir` points back the way it came; `on` is the ship that was hit and `by` what hit it. */
-  | { t: 'spark'; pos: Vector3; dir: Vector3; kind: 'hull' | 'rock' | 'shield'; on?: number; by?: 'pulse' | 'pellet' | 'rail'; mine?: boolean }
+  | { t: 'spark'; pos: Vector3; dir: Vector3; kind: 'hull' | 'rock' | 'shield'; on?: number; by?: Shot['kind'] | 'rail' | 'lance' | 'arc'; mine?: boolean }
   | { t: 'crack'; pos: Vector3; kind: ModuleKind }
   | { t: 'rip'; pos: Vector3; dir: Vector3; kind: ModuleKind; score: number }
   | { t: 'kill'; pos: Vector3; vel: Vector3; enemy: EnemyType; id: number; score: number; how: string }
@@ -222,5 +253,8 @@ export type SimEvent =
   /** A named ship has come for you, or given up, or been broken. */
   | { t: 'capital'; ship: Capital; state: 'arrive' | 'gone' | 'killed'; mended: number }
   /** Everyone guarding a place is dead. */
-  | { t: 'cleared'; name: string; mended: number }
+  | { t: 'cleared'; name: string; mended: number; critical?: boolean }
+  /** Entered a new radial orbital zone or breached the outer Heliopause Escape Gate. */
+  | { t: 'zone'; zone: number; name: string }
+  | { t: 'escaped'; system: string; time: number; score: number }
   | { t: 'dead' };

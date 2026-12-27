@@ -50,7 +50,12 @@ export class View {
 
   protected readonly hullMat = hullMaterial();
   protected readonly hulls = { raider: [1, 2, 3, 4, 5].map(raiderHull), hulk: [1, 2, 3].map(hulkHull) };
-  protected readonly partGeo = { flak: moduleGeometry('flak'), rail: moduleGeometry('rail'), mine: moduleGeometry('mine'), plate: moduleGeometry('plate') };
+  protected readonly partGeo: Record<WeaponKind | 'plate', THREE.BufferGeometry> = {
+    flak: moduleGeometry('flak'), rail: moduleGeometry('rail'), mine: moduleGeometry('mine'),
+    rotary: moduleGeometry('rotary'), swarm: moduleGeometry('swarm'), lance: moduleGeometry('lance'),
+    arc: moduleGeometry('arc'), mortar: moduleGeometry('mortar'), repeater: moduleGeometry('repeater'), harpoon: moduleGeometry('harpoon'),
+    plate: moduleGeometry('plate'),
+  };
   protected readonly ship = new THREE.Mesh(playerGeometry(), this.hullMat);
   protected readonly mounts = MOUNTS.map(() => new THREE.Mesh(this.partGeo.flak, this.hullMat));
   protected readonly shield: THREE.Mesh;

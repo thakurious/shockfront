@@ -144,3 +144,105 @@ export function plate(): Cast {
   f.truss(vec(-0.75, -2.2, -2.8), vec(-0.75, -2.2, 2.8), 0.35, STEEL, { bar: 0.05 }); f.truss(vec(-0.75, 2.2, -2.8), vec(-0.75, 2.2, 2.8), 0.35, STEEL, { bar: 0.05 });
   return f.done();
 }
+
+/** Six-barrel rotary Gatling autocannon with slotted heat-shroud and under-slung belt drum. */
+export function rotary(): Cast {
+  const f = new Gun(17);
+  f.body([oct(-0.35, 0.44, 0.44), oct(0.1, 0.56, 0.54), oct(1.25, 0.54, 0.52), oct(1.85, 0.42, 0.38)], skin(GREY, 0.4, { accent: OCHRE, accents: 0.2 }));
+  f.tube(vec(0, 0, -0.35), vec(0, 0, -0.55), 0.52, 0.48, 20, STEEL);
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2, x = Math.cos(a) * 0.28, y = Math.sin(a) * 0.28;
+    f.tube(vec(x, y, -0.52), vec(x, y, -2.95), 0.085, 0.08, 10, i & 1 ? STEEL : GUNMETAL);
+  }
+  for (const z of [-1.1, -1.9, -2.65]) f.tube(vec(0, 0, z), vec(0, 0, z - 0.14), 0.42, 0.42, 16, z === -2.65 ? SOOT : OXIDE);
+  f.tube(vec(0, -0.68, 0.25), vec(0, -0.68, 1.15), 0.44, 0.44, 20, DRAB);
+  f.box(vec(0.45, -0.35, 0.65), vec(0.18, 0.42, 0.55), BRASS, 0.02);
+  f.box(vec(0, 0.56, 0.45), vec(0.22, 0.12, 0.8), AMBER, 0.015);
+  return f.done();
+}
+
+/** Nine-cell micro-missile swarm pod: armored rectangular hive with glowing warhead tips and rear vent grid. */
+export function swarm(): Cast {
+  const f = new Gun(23);
+  f.body([oct(-1.45, 0.82, 0.72, 0, 0.14), oct(-1.1, 0.92, 0.8, 0, 0.14), oct(1.1, 0.92, 0.8, 0, 0.14), oct(1.55, 0.78, 0.66, 0, 0.18)], skin(DRAB, 0.45, { accent: OXIDE, accents: 0.24 }));
+  for (let gx = -1; gx <= 1; gx++) for (let gy = -1; gy <= 1; gy++) {
+    const x = gx * 0.44, y = gy * 0.38;
+    f.tube(vec(x, y, -1.46), vec(x, y, -1.1), 0.16, 0.16, 10, SOOT, { caps: false, inside: true });
+    f.tube(vec(x, y, -1.42), vec(x, y, -1.62), 0.12, 0.02, 10, (gx + gy) & 1 ? OCHRE : RED);
+  }
+  f.both((s) => f.box(vec(s * 0.96, 0, 0.0), vec(0.14, 0.52, 1.9), STEEL, 0.025));
+  f.box(vec(0, 0.84, -0.4), vec(0.65, 0.12, 0.4), AMBER, 0.015);
+  return f.done();
+}
+
+/** Thermal cutting lance: long focusing aperture flanked by ceramic radiator fins and white-hot plasma conduit. */
+export function lance(): Cast {
+  const f = new Gun(29);
+  f.body([oct(-0.4, 0.48, 0.48), oct(0.2, 0.64, 0.58), oct(1.65, 0.6, 0.54), oct(2.3, 0.45, 0.4)], skin(CERAMIC, 0.46, { accent: GREY, accents: 0.22 }));
+  f.tube(vec(0, 0, -0.4), vec(0, 0, -4.4), 0.22, 0.18, 16, GUNMETAL);
+  f.tube(vec(0, 0, -4.4), vec(0, 0, -4.7), 0.26, 0.32, 16, COPPER);
+  f.tube(vec(0, 0, -4.68), vec(0, 0, -4.72), 0.22, 0.22, 14, AMBER);
+  f.both((s) => {
+    f.box(vec(s * 0.36, 0, -2.35), vec(0.08, 0.46, 3.6), STEEL, 0.015);
+    f.box(vec(s * 0.24, 0, -2.3), vec(0.04, 0.09, 3.4), AMBER, 0);
+    for (let i = 0; i < 8; i++) f.box(vec(s * 0.48, 0, -0.8 - i * 0.44), vec(0.18, 0.64, 0.12), i & 1 ? CERAMIC : GUNMETAL, 0.01);
+  });
+  return f.done();
+}
+
+/** Chaining EMP arc discharger: open twin copper prongs, ceramic insulators, and cyan capacitor rings. */
+export function arc(): Cast {
+  const f = new Gun(31);
+  f.body([oct(-0.3, 0.55, 0.5), oct(0.3, 0.68, 0.62), oct(1.4, 0.62, 0.58), oct(2.0, 0.46, 0.44)], skin(GREY, 0.44, { accent: STEEL, accents: 0.22 }));
+  f.both((s) => {
+    f.tube(vec(s * 0.34, 0, -0.3), vec(s * 0.48, 0, -3.5), 0.11, 0.06, 12, COPPER);
+    for (let i = 0; i < 6; i++) {
+      const z = -0.7 - i * 0.48;
+      f.tube(vec(s * (0.36 + i * 0.02), 0, z), vec(s * (0.36 + i * 0.02), 0, z - 0.14), 0.22, 0.22, 12, i & 1 ? CERAMIC : COLD);
+    }
+  });
+  f.tube(vec(0, 0, -0.2), vec(0, 0, -2.1), 0.15, 0.07, 12, COLD);
+  for (const z of [-0.65, -1.35, -2.05]) f.tube(vec(0, 0, z), vec(0, 0, z - 0.09), 0.56, 0.56, 16, STEEL, { caps: false });
+  return f.done();
+}
+
+/** Heavy wide-bore plasma mortar: stubby containment drum with glowing superheated chamber and magnetic rails. */
+export function mortar(): Cast {
+  const f = new Gun(37);
+  f.body([oct(-0.2, 0.65, 0.65), oct(0.5, 0.82, 0.78), oct(1.5, 0.76, 0.72), oct(2.1, 0.58, 0.55)], skin(OXIDE, 0.46, { accent: OCHRE, accents: 0.22 }));
+  f.tube(vec(0, 0, -0.2), vec(0, 0, -2.35), 0.56, 0.62, 20, GUNMETAL, { caps: false });
+  f.tube(vec(0, 0, -2.35), vec(0, 0, -1.1), 0.46, 0.42, 18, SOOT, { caps: false, inside: true });
+  f.tube(vec(0, 0, -1.12), vec(0, 0, -1.1), 0.42, 0.42, 16, AMBER);
+  for (const z of [-0.6, -1.25, -1.9]) f.tube(vec(0, 0, z), vec(0, 0, z - 0.16), 0.68, 0.68, 16, z === -1.25 ? COPPER : STEEL);
+  f.both((s) => f.tank(vec(s * 0.76, 0.1, -0.8), vec(s * 0.76, 0.1, 1.25), 0.22, AMBER, STEEL, 12));
+  return f.done();
+}
+
+/** Precision pulse repeater: sleek twin-stacked long barrels with ventilated shroud and optics rail. */
+export function repeater(): Cast {
+  const f = new Gun(41);
+  f.body([oct(-0.5, 0.38, 0.46), oct(0.15, 0.48, 0.56), oct(1.3, 0.46, 0.52), oct(1.9, 0.36, 0.42)], skin(GREY, 0.38, { accent: CERAMIC, accents: 0.2 }));
+  for (const s of [-1, 1]) {
+    f.tube(vec(0, s * 0.2, -0.5), vec(0, s * 0.2, -3.55), 0.12, 0.105, 14, STEEL);
+    f.tube(vec(0, s * 0.2, -3.55), vec(0, s * 0.2, -3.85), 0.14, 0.13, 14, SOOT);
+  }
+  f.box(vec(0, 0, -1.9), vec(0.18, 0.58, 2.5), GUNMETAL, 0.02);
+  f.box(vec(0, 0, -1.9), vec(0.22, 0.08, 2.2), COLD, 0);
+  f.box(vec(0, 0.54, 0.2), vec(0.22, 0.16, 1.1), STEEL, 0.02);
+  return f.done();
+}
+
+/** Kinetic harpoon bolt-driver: heavy pneumatic frame launching an exposed tungsten spearhead. */
+export function harpoon(): Cast {
+  const f = new Gun(43);
+  f.body([oct(-0.3, 0.52, 0.46), oct(0.25, 0.64, 0.56), oct(1.45, 0.62, 0.54), oct(2.1, 0.48, 0.44)], skin(DRAB, 0.44, { accent: OCHRE, accents: 0.24 }));
+  f.both((s) => {
+    f.box(vec(s * 0.36, 0, -2.1), vec(0.18, 0.24, 3.6), STEEL, 0.02);
+    f.tank(vec(s * 0.58, 0.22, -1.2), vec(s * 0.58, 0.22, 1.3), 0.15, GUNMETAL, STEEL, 10);
+  });
+  // Exposed tungsten kinetic spear loaded on the slide!
+  f.tube(vec(0, 0, 0.4), vec(0, 0, -4.15), 0.12, 0.11, 12, BRASS);
+  f.tube(vec(0, 0, -4.15), vec(0, 0, -4.95), 0.18, 0.02, 8, STEEL, { flat: true });
+  f.box(vec(0, 0, -3.85), vec(0.54, 0.08, 0.45), OXIDE, 0.01);
+  return f.done();
+}

@@ -1,5 +1,5 @@
 import { Recorder, type RunSummary } from '../recorder';
-import { FLEET, allKills, noKills } from '../records';
+import { FLEET, PART_KEYS, allKills, noKills, noParts } from '../records';
 import type { OpenWorld } from '../sim/openWorld';
 import type { EnemyType, SimEvent } from '../sim/types';
 import type { World } from '../sim/world';
@@ -52,7 +52,7 @@ export interface Logbook {
   recent: LoggedVoyage[];
 }
 const KEY = 'shockfront.logbook';
-const empty = (): Logbook => ({ runs: 0, time: 0, distance: 0, kills: noKills(), parts: { flak: 0, rail: 0, mine: 0, plate: 0 }, trophies: [], best: { score: 0, time: 0, places: 0, mult: 1 }, daily: { date: '', score: 0 }, recent: [] });
+const empty = (): Logbook => ({ runs: 0, time: 0, distance: 0, kills: noKills(), parts: noParts(), trophies: [], best: { score: 0, time: 0, places: 0, mult: 1 }, daily: { date: '', score: 0 }, recent: [] });
 
 export function logbook(): Logbook {
   try {
@@ -65,8 +65,8 @@ export function logbook(): Logbook {
 export function enter(r: Voyage): Logbook {
   const before = logbook(), now = structuredClone(before), top = Math.max;
   now.runs++; now.time += r.time; now.distance += r.distance;
-  for (const k of FLEET) now.kills[k] += r.kills[k];
-  for (const k of ['flak', 'rail', 'mine', 'plate'] as const) now.parts[k] += r.parts[k];
+  for (const k of FLEET) now.kills[k] = (now.kills[k] ?? 0) + (r.kills[k] ?? 0);
+  for (const k of PART_KEYS) now.parts[k] = (now.parts[k] ?? 0) + (r.parts[k] ?? 0);
   now.trophies = [...r.trophies, ...before.trophies].slice(0, 40);
   now.best = { score: top(before.best.score, r.score), time: top(before.best.time, r.time), places: top(before.best.places, r.places), mult: top(before.best.mult, r.maxMult) };
   if (r.daily) now.daily = { date: r.daily, score: top(r.score, before.daily.date === r.daily ? before.daily.score : 0) };

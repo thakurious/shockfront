@@ -8,6 +8,7 @@ export const KM = 1000 / 3;
 export const STAR = new Vector3(0.16, 0.2, 1).normalize().multiplyScalar(870 * KM);
 
 export type SiteKind = 'wreck' | 'belt' | 'graveyard' | 'canyon' | 'station';
+export type WreckScenario = 'driveShear' | 'convoyAmbush' | 'brokenWheel' | 'tidalCrack' | 'derelictDreadnought';
 export type HullClass = 'warship' | 'freighter' | 'tanker' | 'carrier' | 'liner' | 'hauler' | 'station';
 export const SHIP_CLASSES: HullClass[] = ['freighter', 'warship', 'tanker', 'hauler', 'liner', 'carrier'];
 export type RegionKind = 'slate' | 'dust' | 'ice' | 'yard' | 'canyon' | 'rings' | 'plasma' | 'void';
@@ -58,8 +59,22 @@ export interface Site {
   path: Vector3[];
   /** Guards still waiting there, as a threat budget. */
   guard: number;
+  /** Forensic disaster blueprint rolled for wreck/graveyard/station/belt sites. */
+  scenario?: WreckScenario;
   visited: boolean;
   gone: boolean;
+}
+/** Monumental outer-rim interstellar exit gate at the Heliopause boundary. */
+export interface EscapeGate { pos: Vector3; radius: number; name: string }
+export const ORBITAL_ZONES = [
+  { zone: 1, maxKm: 3200, name: 'Inner Scorched Belt' },
+  { zone: 2, maxKm: 8200, name: 'Temperate Colony Belt' },
+  { zone: 3, maxKm: 16800, name: 'Outer Gas Giant Belt' },
+  { zone: 4, maxKm: Infinity, name: 'Heliopause Frontier' },
+] as const;
+export function zoneOf(distFromStar: number) {
+  const km = distFromStar / KM;
+  return ORBITAL_ZONES.find((z) => km < z.maxKm) ?? ORBITAL_ZONES[3];
 }
 export type StarClass = 'supergiant' | 'wolfRayet' | 'hypergiant';
 export interface StarGenome {
@@ -164,6 +179,8 @@ export class Space {
   readonly systemBeacons: Beacon[];
   /** High-value Lagrange L4/L5 Trojan salvage clusters orbiting ±60° along major planets' orbits. */
   readonly trojanSites: Site[];
+  /** Outer Heliopause Escape Gate at the edge of the dying star system (~18,500–23,500 km from STAR). */
+  readonly escapeGate: EscapeGate;
 
   constructor(readonly seed: number) {
     this.starGenome = this.buildStarGenome();
@@ -171,6 +188,12 @@ export class Space {
     this.systemComets = this.buildComets();
     this.systemBeacons = this.buildBeacons();
     this.trojanSites = this.buildTrojans();
+    const away = STAR.clone().negate().normalize();
+    this.escapeGate = {
+      pos: STAR.clone().addScaledVector(away, this.starGenome.escapeDist),
+      radius: 175,
+      name: `${this.starGenome.name} Heliopause Gate`,
+    };
   }
 
   private buildStarGenome(): StarGenome {
@@ -484,22 +507,54 @@ export class Space {
     for (let i = 0; i < 4; i++) s.guns.push(line(0.15 + i * 0.23).add(dir(r).multiplyScalar(wide * 0.4)).applyQuaternion(q));
   }
 
-  /** One great ship, broken into sections that have drifted apart along its length. */
+  /** Forensic disaster scenarios: Mid-Jump Drive Shear, Derelict Dreadnought, or Tidal Moon-Crack. */
   private wreck(s: Site, r: Rng) {
-    const q = spin(r), n = 2 + r.int(2), length = r.range(900, 1300), ship = r.int(1e6), cls = SHIP_CLASSES[r.int(SHIP_CLASSES.length)], girth = girthOf(cls, r) * 1.25, along = new Vector3(0, 0, 1).applyQuaternion(q);
-    s.radius = length * n * 0.62;
-    for (let i = 0; i < n; i++) {
-      const bend = new Quaternion().setFromAxisAngle(dir(r), r.range(0.02, 0.3));
-      s.hulks.push({ pos: along.clone().multiplyScalar((i - (n - 1) / 2) * length * 1.16).add(dir(r).multiplyScalar(length * 0.09)), quat: bend.multiply(q), length: length * r.range(0.92, 1), girth, cls, ship, from: i / n, to: (i + 1) / n });
+    const pick = r.int(3);
+    const q = spin(r), along = new Vector3(0, 0, 1).applyQuaternion(q);
+    if (pick === 0) {
+      // Mid-Jump Drive Shear: cleanly bisected colossal hull with drifting weapon core in the gap!
+      s.scenario = 'driveShear';
+      const length = r.range(920, 1280), ship = r.int(1e6), cls = SHIP_CLASSES[r.int(SHIP_CLASSES.length)], girth = girthOf(cls, r) * 1.25;
+      s.radius = length * 1.45;
+      for (const i of [0, 1]) {
+        const bend = new Quaternion().setFromAxisAngle(dir(r), r.range(0.06, 0.28));
+        s.hulks.push({ pos: along.clone().multiplyScalar((i ? 1 : -1) * length * 0.72), quat: bend.multiply(q), length, girth, cls, ship, from: i * 0.5, to: (i + 1) * 0.5 });
+      }
+      this.rocks(s, r, 22, 4, 28, new Vector3(1, 0.7, 1).multiplyScalar(s.radius), q, 1.3);
+      // High-value weapons drifting right inside the drive-shear gap!
+      for (let i = 0; i < 4; i++) s.guns.push(dir(r).multiplyScalar(length * r.range(0.08, 0.28)));
+    } else if (pick === 1) {
+      // Derelict Dreadnought: 1.6 km multi-section capital carcass breaking apart with rich armory corridor!
+      s.scenario = 'derelictDreadnought';
+      const n = 3, length = r.range(1150, 1450), ship = r.int(1e6), cls: HullClass = r.next() < 0.65 ? 'warship' : 'carrier', girth = girthOf(cls, r) * 1.3;
+      s.radius = length * 1.9;
+      for (let i = 0; i < n; i++) {
+        const bend = new Quaternion().setFromAxisAngle(dir(r), r.range(0.02, 0.16));
+        s.hulks.push({ pos: along.clone().multiplyScalar((i - 1) * length * 1.12).add(dir(r).multiplyScalar(length * 0.06)), quat: bend.multiply(q), length: length * r.range(0.92, 1), girth, cls, ship, from: i / n, to: (i + 1) / n });
+      }
+      this.rocks(s, r, 28, 5, 36, new Vector3(1, 0.65, 1).multiplyScalar(s.radius), q, 1.3);
+      this.guns(s, r, 5, length * 0.55);
+    } else {
+      // Tidal Moon-Crack: fractured slabs wedging a trapped mining hauler & live rigs!
+      s.scenario = 'tidalCrack';
+      const length = r.range(780, 1120), ship = r.int(1e6), cls: HullClass = r.next() < 0.5 ? 'hauler' : 'tanker', girth = girthOf(cls, r) * 1.25;
+      s.radius = length * 1.65;
+      s.hulks.push({ pos: new Vector3(), quat: q, length, girth, cls, ship, from: 0, to: 1 });
+      this.rocks(s, r, 6, 140, 320, new Vector3(1, 0.6, 1).multiplyScalar(s.radius * 0.85), q, 1.25);
+      this.rocks(s, r, 38, 6, 36, new Vector3(1, 0.7, 1).multiplyScalar(s.radius), q, 1.25);
+      if (s.rocks.length) s.rigs.push({ rock: 0, dir: new Vector3(0.4, 0.8, 0.4).normalize() });
+      this.guns(s, r, 4, length * 0.48);
     }
-    this.rocks(s, r, 26, 5, 34, new Vector3(1, 0.7, 1).multiplyScalar(s.radius), q, 1.3);
-    this.guns(s, r, 3, length * 0.4);
   }
 
   private graveyard(s: Site, r: Rng) {
+    s.scenario = 'convoyAmbush';
     s.radius = r.range(1900, 2600);
-    for (let i = 0, n = (s.region === 'yard' ? 11 : 6) + r.int(4); i < n; i++) {
-      const length = r.range(190, 700), cls = SHIP_CLASSES[r.int(SHIP_CLASSES.length)], half = r.next(), cut = r.range(0.4, 0.62), pos = dir(r).multiplyScalar(s.radius * r.range(0.15, 0.95));
+    // Lead freighter/tanker surrounded by broken escort warships!
+    const leadCls: HullClass = r.next() < 0.5 ? 'freighter' : 'tanker';
+    s.hulks.push({ pos: new Vector3(), quat: spin(r), length: r.range(640, 860), girth: girthOf(leadCls, r), cls: leadCls, ship: r.int(1e6), from: 0, to: 1 });
+    for (let i = 0, n = (s.region === 'yard' ? 10 : 6) + r.int(4); i < n; i++) {
+      const length = r.range(190, 620), cls = i < 3 ? 'warship' : SHIP_CLASSES[r.int(SHIP_CLASSES.length)], half = r.next(), cut = r.range(0.4, 0.62), pos = dir(r).multiplyScalar(s.radius * r.range(0.25, 0.95));
       if (s.hulks.some((h) => h.pos.distanceTo(pos) < (h.length + length) * 0.55)) continue;
       s.hulks.push({ pos, quat: spin(r), length, girth: girthOf(cls, r) * (half < 0.35 ? 1.5 : 1), cls, ship: r.int(1e6), from: half < 0.18 ? cut : 0, to: half >= 0.18 && half < 0.35 ? cut : 1 });
     }
@@ -507,8 +562,9 @@ export class Space {
     this.guns(s, r, 4, s.radius * 0.5);
   }
 
-  /** A port: one great wheel, long empty, with whoever was docked when the light went out. */
+  /** A port: one great broken wheel-station, long empty, with whoever was docked when the light went out. */
   private station(s: Site, r: Rng) {
+    s.scenario = 'brokenWheel';
     const length = r.range(900, 1500), q = spin(r);
     s.radius = length * 1.15;
     s.hulks.push({ pos: new Vector3(), quat: q, length, girth: 0.47, cls: 'station', ship: r.int(1e6), from: 0, to: 1 });
@@ -518,7 +574,7 @@ export class Space {
       s.hulks.push({ pos, quat: spin(r), length: long, girth: girthOf(cls, r), cls, ship: r.int(1e6), from: 0, to: 1 });
     }
     this.rocks(s, r, 24, 4, 30, new Vector3(1, 1, 1).multiplyScalar(s.radius), q, 1.3);
-    this.guns(s, r, 3, length * 0.4);
+    this.guns(s, r, 4, length * 0.42);
   }
 
   /** What came off the hulls, thickest close to them. */

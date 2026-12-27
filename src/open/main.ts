@@ -127,8 +127,21 @@ function react(e: SimEvent) {
     case 'rip': freeze = 0.07; break;
     case 'kill': freeze = Math.max(freeze, e.enemy === 'capital' ? 0.2 : e.enemy === 'hulk' ? 0.12 : 0.03); break;
     case 'hurt': if (e.hull) freeze = 0.1; break;
-    case 'place': nav.say(e.name, { wreck: 'One great ship, broken. Loose guns aboard', belt: 'What is left of a moon', graveyard: 'Ships that did not get away', canyon: 'Room to fly between the walls', station: 'Nobody answered. Guns still in the racks' }[e.kind] ?? ''); break;
+    case 'place': nav.say(e.name, {
+      driveShear: 'Mid-jump drive shear — prototype hardware drifting in the gap',
+      convoyAmbush: 'Convoy ambush — escort hulks and scattered armory racks',
+      brokenWheel: 'Broken ring-station — armory racks still powered',
+      tidalCrack: 'Tidal moon-crack — trapped mining hauler inside the fault',
+      derelictDreadnought: 'Derelict dreadnought carcass — high-grade prototype salvage',
+      wreck: 'One great ship, broken. Loose guns aboard',
+      belt: 'What is left of a moon',
+      graveyard: 'Ships that did not get away',
+      canyon: 'Room to fly between the walls',
+      station: 'Nobody answered. Guns still in the racks',
+    }[e.kind] ?? ''); break;
     case 'region': nav.say(e.name, REGIONS[e.kind].about, 5); break;
+    case 'zone': nav.say(`Zone ${e.zone} — ${e.name}`, 'Deepening system threat · stronger weapons ahead', 5.2); break;
+    case 'escaped': nav.say(`${e.system} Escaped`, `Heliopause breached (+${e.score.toLocaleString('en')} pts) · Endless flight unlocked`, 7); break;
     case 'taken': nav.say(`${e.name} is gone`, 'The front reached it'); break;
     case 'travel': if (e.state === 'off' && e.why === 'ambush') nav.say('Pulled out of the burn', 'Hunters ahead', 2.6); break;
     case 'capital': {
@@ -136,7 +149,7 @@ function react(e: SimEvent) {
       if (e.state === 'arrive') nav.say(e.ship.name, how, 6.5); else if (e.state === 'killed') nav.say(`${e.ship.name} is destroyed`, e.mended ? 'Its stores mend one hull section' : 'Shield restored', 5); else nav.say(`${e.ship.name} has lost you`, '');
       break;
     }
-    case 'cleared': nav.say(`${e.name} is clear`, e.mended ? 'Stores aboard mend one hull section' : 'Nobody left to stop you'); break;
+    case 'cleared': nav.say(e.critical ? `${e.name} — Critical Salvage!` : `${e.name} is clear`, e.critical ? 'Critical bonus + shield surge & hull repair' : e.mended ? 'Stores aboard mend one hull section' : 'Nobody left to stop you'); break;
     case 'dead': if (!botPlays) drop(); slow = 0.22; diedAt = performance.now(); setMode('dead'); break;
   }
 }

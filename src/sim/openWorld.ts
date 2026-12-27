@@ -1,9 +1,11 @@
 import { Quaternion, Vector3 } from 'three';
+import { pickOpenWeapon, rollWeaponSpec } from './arsenal';
 import { ARRIVE, KIND, spawnEnemy } from './enemies';
 import { HELM, Helm } from './helm';
 import { shapeOf } from './rockShape';
+import { Rng } from './rng';
 import type { SectorDef, SectorKind } from './sectors';
-import { ballsOf, distToHulk, KM, REGIONS, rigAt, Space, STAR, type Beacon, type Comet, type Region, type Planet, type RegionKind, type Rock, type Site } from './space';
+import { ballsOf, distToHulk, KM, REGIONS, rigAt, Space, STAR, zoneOf, type Beacon, type Comet, type Region, type Planet, type RegionKind, type Rock, type Site } from './space';
 import type { Asteroid, Enemy, EnemyType, HurtCause, Input, Slot, WeaponKind } from './types';
 import { T } from '../tuning';
 import { approach, World } from './world';
@@ -23,12 +25,12 @@ export const O = {
   see: 330 * KM,
 };
 
-/** Who comes, once the run is old enough for them. The further on, the odder the company. */
-const FROM: Record<Exclude<EnemyType, 'capital'>, number> = { raider: 0, lancer: 2.2, sapper: 4, hulk: 3, warden: 6 };
+/** Who comes, once the run is old enough or deep enough into the star system. */
+const FROM: Record<Exclude<EnemyType, 'capital'>, number> = { raider: 0, interceptor: 0.7, lancer: 2.0, sapper: 3.4, gunship: 3.8, hulk: 3.0, warden: 5.5 };
 /** Each region has its own sort: minelayers where you can't see far, long guns where you can, heavies round the dead fleets. */
 const LOCALS: Partial<Record<RegionKind, Partial<Record<EnemyType, number>>>> = {
-  dust: { sapper: 2.6, lancer: 0.4 }, canyon: { sapper: 2.2, lancer: 0.5 }, ice: { lancer: 2.4 }, rings: { lancer: 2 }, yard: { hulk: 2, warden: 2 },
-  plasma: { warden: 2.0, lancer: 1.5 }, void: { lancer: 2.4, sapper: 0.35 },
+  dust: { sapper: 2.6, interceptor: 1.5, lancer: 0.4 }, canyon: { sapper: 2.2, gunship: 1.5, lancer: 0.5 }, ice: { lancer: 2.4, interceptor: 1.4 }, rings: { lancer: 2, interceptor: 1.6 }, yard: { hulk: 2, warden: 2, gunship: 2.0 },
+  plasma: { warden: 2.0, gunship: 1.6, lancer: 1.5 }, void: { lancer: 2.4, interceptor: 1.5, sapper: 0.35 },
 };
 
 const clamp = (x: number, most: number) => Math.max(-most, Math.min(most, x));
@@ -68,6 +70,14 @@ export class OpenWorld extends World {
   cme: { state: 'idle' | 'warn' | 'active'; timer: number; next: number } = { state: 'idle', timer: 0, next: 92 };
   /** >0 while the ship is sweeping through a pulsar beacon's radiation cone. */
   pulsarHit = 0;
+  /** >0 while riding a planet or moon's orbital gravity-assist slingshot corridor (+35% tangent boost!). */
+  slingshot = 0;
+  /** Current radial orbital zone (1 inner scorched -> 4 heliopause frontier). */
+  zone = 1;
+  zoneName = 'Inner Scorched Belt';
+  /** True once the player breaches the outer Heliopause Escape Gate! */
+  escaped = false;
+  private blockadeSent = false;
   private seen = '';
   travel: 'off' | 'spool' | 'on' = 'off';
   travelTime = 0;
@@ -134,7 +144,7 @@ export class OpenWorld extends World {
     w.origin.fromArray(s.at);
     p.pos.set(0, 0, 0); p.vel.fromArray(s.vel).clampLength(0, O.travel.exitSpeed);
     p.shield = s.shield; p.hull = s.hull; p.slots = s.slots.map((x) => x && { ...x }) as typeof p.slots;
-    w.helm.quat.fromArray(s.quat).normalize(); w.helm.throttle = clamp(s.throttle, 1);
+    w.helm.quat.fromArray(s.quat); if (Math.abs(w.helm.quat.lengthSq() - 1) > 1e-6) w.helm.quat.normalize(); w.helm.throttle = clamp(s.throttle, 1);
     for (const id of s.found) w.found.add(id);
     for (const id of s.armed) w.armed.add(id);
     for (const o of s.loose) w.addBody(o.kind, a.fromArray(o.at).sub(w.origin), b.set(0, 0, 0), 1.6, o.life, o.kind, o.charge);
@@ -161,6 +171,16 @@ export class OpenWorld extends World {
   override away(p: Vector3, out: Vector3) { return out.copy(p).add(this.origin).sub(this.star).normalize(); }
   override gapTo(p: Vector3) { return this.star ? Math.hypot(p.x + this.origin.x - this.star.x, p.y + this.origin.y - this.star.y, p.z + this.origin.z - this.star.z) - this.radius : 1e9; }
   gapAt(p: Vector3) { return p.distanceTo(this.star) - this.radius; }
+  /** Real physical Time-To-Impact (seconds) before the expanding shockfront swallows a site. */
+  siteTTI(s: Site): number { return Math.max(0, this.gapAt(s.pos) / Math.max(1, this.frontSpeed)); }
+  /** Sites with <= 90s remaining enter CRITICAL SALVAGE state: overclocked weapons + bonus repair & score! */
+  isCritical(s: Site): boolean { const t = this.siteTTI(s); return !s.gone && t > 0 && t <= 90; }
+  /** Fraction of the vast star system crossed toward the outer Heliopause Escape Gate (0..1). */
+  get escapeProgress(): number {
+    const startDist = this.star.length();
+    const curDist = this.abs(this.player.pos, sa).distanceTo(this.star);
+    return Math.max(0, Math.min(1, (curDist - startDist) / Math.max(1, this.space.starGenome.escapeDist - startDist)));
+  }
   override get burnRange() { return O.front.burnRange; }
   override get frontSpeed() { const f = O.front; return (f.speed + f.chase * Math.max(0, this.gap)) * (1 + f.perMinute * (this.time / 60)); }
   /** True when a planet stands between you and the dying star, shielding you in its leeward shadow cone. */
@@ -308,6 +328,28 @@ export class OpenWorld extends World {
     p.grace = Math.max(0, p.grace - dt);
     p.dashCd = Math.max(0, p.dashCd - dt);
     if (this.travel === 'on') this.cross(dt); else this.thrust(input, dt);
+    // Gravitational Slingshot Corridor: skimming close past a planet or moon tangentially grants a +35% speed boost!
+    this.slingshot = Math.max(0, this.slingshot - dt * 2.5);
+    if (!p.dead && p.vel.lengthSq() > 400) {
+      const absP = this.abs(p.pos, sa);
+      for (const w of this.planets) {
+        if (w.gone) continue;
+        const toBody = sb.subVectors(w.pos, absP);
+        const dist = toBody.length();
+        if (dist < w.radius * 1.08 || dist > w.radius * 2.45) continue;
+        toBody.divideScalar(dist);
+        const speed = p.vel.length();
+        const dirV = sc.copy(p.vel).divideScalar(speed);
+        const tang = 1 - Math.abs(dirV.dot(toBody));
+        if (tang > 0.55) {
+          const proximity = 1 - (dist - w.radius * 1.08) / (w.radius * 1.37);
+          const power = Math.min(1, proximity * tang * 1.35);
+          this.slingshot = Math.max(this.slingshot, power);
+          const cap = this.travel === 'on' ? O.travel.speed * 1.36 : HELM.speed.full * 1.38;
+          if (speed < cap) p.vel.addScaledVector(dirV, (this.travel === 'on' ? 460 : 58) * power * dt);
+        }
+      }
+    }
     p.pos.addScaledVector(p.vel, dt);
     const hits = this.events.length;
     this.bumpRocks();
@@ -492,11 +534,22 @@ export class OpenWorld extends World {
     this.found.add(s.id);
     s.visited = true;
     this.pending = 2.2;
-    this.emit({ t: 'place', name: s.name, kind: s.kind });
+    this.emit({ t: 'place', name: s.name, kind: s.scenario ?? s.kind });
     if (!this.armed.has(s.id)) {
       this.armed.add(s.id);
-      const kinds = ['flak', 'rail', 'mine', 'flak'] as const;
-      s.guns.forEach((g, i) => this.addBody(kinds[i % 4], a.copy(s.pos).add(g).sub(this.origin), b.set(0, 0, 0), 1.6, 1e9, kinds[i % 4], 0.6));
+      const critical = this.isCritical(s);
+      const rGun = new Rng((this.seed ^ Math.imul(s.guns.length + 13, 0x9e3779b1) ^ s.name.charCodeAt(0) * 7919) >>> 0);
+      s.guns.forEach((g, i) => {
+        const kind = pickOpenWeapon('salvage', rGun);
+        const spec = rollWeaponSpec(kind, (this.seed + i * 4099 + s.pos.x | 0) >>> 0, critical || i === 0);
+        this.addBody(kind, a.copy(s.pos).add(g).sub(this.origin), b.set(0, 0, 0), 1.6, 1e9, kind, critical ? 1.0 : 0.72, spec);
+      });
+      // Critical-countdown salvage sites reward bold divers with an extra overclocked prototype weapon!
+      if (critical) {
+        const proto = pickOpenWeapon('salvage', rGun);
+        const spec = rollWeaponSpec(proto, (this.seed ^ 0x77c123) >>> 0, true);
+        this.addBody(proto, a.copy(s.pos).sub(this.origin), b.set(0, 0, 0), 1.7, 1e9, proto, 1.0, spec);
+      }
     }
   }
 
@@ -554,6 +607,28 @@ export class OpenWorld extends World {
     const w = O.wave;
     this.radius += this.frontSpeed * dt;
     const at = this.radius + this.gap;
+    // Orbital Zone progression + Heliopause Escape Gate blockade & victory!
+    if (!this.player.dead) {
+      const absP = this.abs(this.player.pos, sa);
+      const zInfo = zoneOf(absP.distanceTo(this.star));
+      if (zInfo.zone !== this.zone) {
+        this.zone = zInfo.zone;
+        this.zoneName = zInfo.name;
+        this.emit({ t: 'zone', zone: zInfo.zone, name: zInfo.name });
+      }
+      const gateDist = absP.distanceTo(this.space.escapeGate.pos);
+      if (!this.blockadeSent && gateDist < 60 * KM && this.travel === 'off') {
+        this.blockadeSent = true;
+        this.challenge();
+      }
+      if (!this.escaped && gateDist < this.space.escapeGate.radius) {
+        this.escaped = true;
+        const bonus = this.addScore(10000);
+        this.player.shield = T.player.shield;
+        this.mend(T.player.hull);
+        this.emit({ t: 'escaped', system: this.space.starGenome.name, time: this.time, score: bonus });
+      }
+    }
     // Ionized plasma biome passive shield boost
     if (!this.player.dead && this.regionShieldRegen > 1 && this.player.shield < T.player.shield && this.player.grace <= 0) {
       this.player.shield = Math.min(T.player.shield, this.player.shield + 6.5 * (this.regionShieldRegen - 1) * dt);
@@ -627,7 +702,11 @@ export class OpenWorld extends World {
     }
     // The last of a guard gone, and you still here: the place is yours, stores and all.
     if (this.guarding && !this.enemies.some((e) => !e.dead)) {
-      if (this.place === this.guarding) this.emit({ t: 'cleared', name: this.guarding.name, mended: this.mend(1) });
+      if (this.place === this.guarding) {
+        const critical = this.isCritical(this.guarding);
+        if (critical) { this.addScore(1200); this.player.shield = T.player.shield; }
+        this.emit({ t: 'cleared', name: this.guarding.name, mended: this.mend(critical ? 2 : 1), critical });
+      }
       this.guarding = null;
     }
     for (const o of this.bodies) if (o.pos.distanceTo(this.player.pos) > 6000 && !o.held) o.dead = true;
@@ -663,13 +742,15 @@ export class OpenWorld extends World {
     }
   }
 
-  /** Raiders make up the numbers. Never more of the others than you could keep track of. */
+  /** Raiders & Interceptors make up the numbers; deeper orbital zones escalate into Gunships, Wardens, and Hulks! */
   private pick(budget: number): EnemyType {
-    const minutes = this.time / 60, local = LOCALS[this.regions[0].kind] ?? {}, most = { lancer: 3, sapper: 2, hulk: 3, warden: 2 } as Record<EnemyType, number>, odds: [EnemyType, number][] = [['raider', 3.2 / (1 + minutes * 0.05)]];
-    for (const k of ['lancer', 'sapper', 'hulk', 'warden'] as const) {
+    const minutes = this.time / 60 + (this.zone - 1) * 1.4, local = LOCALS[this.regions[0].kind] ?? {};
+    const most = { interceptor: 3, lancer: 3, sapper: 2, gunship: 2, hulk: 3, warden: 2 } as Record<EnemyType, number>;
+    const odds: [EnemyType, number][] = [['raider', 2.8 / (1 + minutes * 0.05)]];
+    for (const k of ['interceptor', 'lancer', 'sapper', 'gunship', 'hulk', 'warden'] as const) {
       const have = this.enemies.reduce((n, e) => n + Number(e.type === k && !e.dead), 0);
       if (minutes < FROM[k] || budget < KIND[k].cost - 1 || have >= most[k] || (k === 'warden' && !this.enemies.length)) continue;
-      odds.push([k, (local[k] ?? 1) * Math.min(1, 0.4 + (minutes - FROM[k]) * 0.15)]);
+      odds.push([k, (local[k] ?? 1) * Math.min(1, 0.42 + (minutes - FROM[k]) * 0.16)]);
     }
     let roll = this.rng.next() * odds.reduce((n, o) => n + o[1], 0);
     return odds.find((o) => (roll -= o[1]) <= 0)?.[0] ?? 'raider';

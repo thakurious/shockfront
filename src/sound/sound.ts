@@ -297,16 +297,18 @@ export class Sound {
     switch (e.t) {
       case 'pulse': own('pulse', 0.8, 1, 0.1); break;
       case 'flak': {
-        if (!e.owner) { own('flak', 1, e.hot ? 0.94 : 1, 0.25); this.step(0.35, 0.4); break; }
+        const rate = e.weapon === 'rotary' ? 1.55 : e.weapon === 'repeater' ? 1.75 : e.weapon === 'swarm' ? 1.25 : e.weapon === 'mortar' ? 0.62 : e.weapon === 'harpoon' ? 0.78 : e.hot ? 0.94 : 1;
+        const gain = e.weapon === 'rotary' || e.weapon === 'repeater' ? 0.55 : 1;
+        if (!e.owner) { own('flak', gain, rate, 0.22); this.step(e.weapon === 'rotary' ? 0.12 : 0.35, 0.4); break; }
         const p = at(e.pos, 1.5);
-        if (this.every(p.d > FAR ? 'flak_far' : 'flak', 0.05)) this.play(p.d > FAR ? 'flak_far' : 'flak', { ...p, gain: p.gain * (p.d > FAR ? 1.6 : 0.8) });
+        if (this.every(p.d > FAR ? 'flak_far' : 'flak', 0.05)) this.play(p.d > FAR ? 'flak_far' : 'flak', { ...p, rate, gain: p.gain * gain * (p.d > FAR ? 1.6 : 0.8) });
         break;
       }
       case 'rail': {
-        if (!e.owner) { own('rail', 0.85 + 0.25 * Math.min(1, e.power), e.hot ? 0.95 : 1, 0.4); this.step(0.6, 1.1); break; }
+        const rate = e.beam === 'arc' ? 1.45 : e.beam === 'lance' ? 1.18 : e.hot ? 0.95 : 1;
+        if (!e.owner) { own('rail', 0.8 + 0.25 * Math.min(1, e.power), rate, 0.38); this.step(e.beam === 'rail' ? 0.6 : 0.32, 0.9); break; }
         const p = at(e.path[0], 2.2);
-        this.play(p.d > FAR * 1.4 ? 'rail_far' : 'rail', { ...p, gain: Math.max(0.12, p.gain) });
-        // The round itself, if it came close.
+        this.play(p.d > FAR * 1.4 ? 'rail_far' : 'rail', { ...p, rate, gain: Math.max(0.12, p.gain) });
         const end = e.path[e.path.length - 1], along = v.copy(end).sub(e.path[0]), n = Math.min(1, Math.max(0, rel.copy(w.player.pos).sub(e.path[0]).dot(along) / Math.max(1, along.lengthSq())));
         const miss = rel.copy(e.path[0]).addScaledVector(along, n).sub(w.player.pos);
         if (miss.length() < 40) this.play('whizz', { gain: 1.3, rate: 0.7, pan: this.side(miss, w), room: 0.4 });

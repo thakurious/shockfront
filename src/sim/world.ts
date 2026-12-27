@@ -5,7 +5,7 @@ import { Rng } from './rng';
 import { offerJumps, SECTORS, sectorRng, type SectorDef, type SectorKind } from './sectors';
 import { updateTether } from './tether';
 import { firePulse, updateMines, updateShots, updateWeapons } from './weapons';
-import type { Asteroid, Body, Enemy, EnemyType, Gate, HurtCause, Input, Mine, Module, Player, Shot, SimEvent, Tether, WeaponKind } from './types';
+import type { Asteroid, Body, Enemy, EnemyType, Gate, HurtCause, Input, Mine, Module, PayloadMod, Player, Shot, SimEvent, Tether, WeaponKind, WeaponSpec } from './types';
 
 const DEG = Math.PI / 180;
 const UP = new Vector3(0, 1, 0);
@@ -206,7 +206,7 @@ export class World {
     return this.asteroids.some((r) => segHit(a, b, r.pos, r.radius) >= 0);
   }
 
-  addBody(shape: Body['shape'], pos: Vector3, vel: Vector3, radius: number, life: number, weapon: WeaponKind | null = null, charge = 1): Body {
+  addBody(shape: Body['shape'], pos: Vector3, vel: Vector3, radius: number, life: number, weapon: WeaponKind | null = null, charge = 1, spec?: WeaponSpec): Body {
     // Keep the pool bounded: retire the oldest plain wreckage first.
     if (this.bodies.length > 170) {
       const old = this.bodies.find((b) => b.shape === 'chunk' && !b.held && b.thrown <= 0);
@@ -215,7 +215,7 @@ export class World {
     const body: Body = {
       id: this.nextId++, shape, pos: pos.clone(), vel: vel.clone(), quat: new Quaternion().setFromAxisAngle(this.randomDir(v3).clone(), this.rng.range(0, 6)),
       spin: this.randomDir(v3).clone().multiplyScalar(this.rng.range(0.3, 2.5)),
-      radius, life, weapon, charge, held: false, thrown: 0, bomb: false, target: null, dead: false,
+      radius, life, weapon, spec, charge, held: false, thrown: 0, bomb: false, target: null, dead: false,
     };
     this.bodies.push(body);
     return body;
@@ -310,12 +310,19 @@ export class World {
   }
 
   /** Damage one module. Armour cracks first; once cracked, hits bleed into the core instead. */
-  hitModule(e: Enemy, m: Module, damage: number, byPlayer: boolean, how: string) {
+  hitModule(e: Enemy, m: Module, damage: number, byPlayer: boolean, how: string, payload?: PayloadMod) {
     if (e.dead) return;
     m.flash = 1;
-    if (e.guard) damage *= GUARDED;
+    if (payload === 'incendiary') e.burn = Math.max(e.burn ?? 0, 3.6);
+    if (payload === 'cryo') e.chill = Math.max(e.chill ?? 0, 3.2);
+    if (payload === 'emp') {
+      e.emp = Math.max(e.emp ?? 0, 2.2);
+      if (e.guard || m.kind === 'emitter' || e.type === 'warden') damage *= 1.75;
+    }
+    if (payload === 'ap' && !m.cracked && m.kind !== 'core') damage *= 1.75;
+    if (e.guard) damage *= payload === 'emp' ? 0.72 : GUARDED;
     // A great ship's reactor sits behind armour doors. Break those first.
-    if (m.kind === 'core' && e.hull && e.modules.some((x) => x.kind === 'plate' && !x.cracked)) damage *= 0.2;
+    if (m.kind === 'core' && e.hull && e.modules.some((x) => x.kind === 'plate' && !x.cracked)) damage *= payload === 'ap' ? 0.42 : 0.2;
     if (m.kind === 'core') e.core -= damage;
     else if (m.cracked) e.core -= damage * 0.5;
     else {
@@ -329,15 +336,15 @@ export class World {
   }
 
   /** Damage everything in a sphere, including the player when it's not their own blast. */
-  blast(pos: Vector3, radius: number, damage: number, byPlayer: boolean, kind: 'mine' | 'bomb') {
+  blast(pos: Vector3, radius: number, damage: number, byPlayer: boolean, kind: 'mine' | 'bomb' | 'mortar', payload?: PayloadMod) {
     this.emit({ t: 'blast', pos: pos.clone(), radius, kind });
     for (const e of [...this.enemies]) {
       if (e.dead || e.pos.distanceTo(pos) > radius + e.reach) continue;
       for (const m of [...e.modules]) {
         const d = Math.max(0, m.world.distanceTo(pos) - m.radius);
-        if (d < radius) this.hitModule(e, m, damage * (1 - 0.6 * (d / radius)), byPlayer, kind);
+        if (d < radius) this.hitModule(e, m, damage * (1 - 0.6 * (d / radius)), byPlayer, kind, payload);
       }
-      e.vel.addScaledVector(v1.subVectors(e.pos, pos).normalize(), shove(e, 45, 10));
+      e.vel.addScaledVector(v1.subVectors(e.pos, pos).normalize(), shove(e, 45, 10) * (payload === 'concussive' ? 2.1 : 1));
     }
     for (const b of this.bodies) {
       if (b.dead || b.held) continue;
@@ -346,7 +353,7 @@ export class World {
     }
     if (!byPlayer) {
       const d = this.player.pos.distanceTo(pos);
-      if (d < radius) this.hurtPlayer(40 * (1 - 0.6 * (d / radius)), pos, 'mine');
+      if (d < radius) this.hurtPlayer((kind === 'mortar' ? 26 : 40) * (1 - 0.6 * (d / radius)), pos, 'mine');
     }
   }
 
@@ -365,7 +372,7 @@ export class World {
       if (m.kind === 'core') continue;
       v1.subVectors(m.world, e.pos).normalize().multiplyScalar(this.rng.range(8, 18)).add(e.vel);
       if (m.kind === 'plate' || m.kind === 'emitter') this.addBody('plate', m.world, v1, 2.2, 40);
-      else this.addBody(m.kind, m.world, v1, 1.6, 14, m.kind, 0.5);
+      else this.addBody(m.kind, m.world, v1, 1.6, 14, m.kind, 0.5, m.spec);
     }
     const chunks = kind.light ? 3 : e.hull ? 26 : 9;
     for (let i = 0; i < chunks; i++) {

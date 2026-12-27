@@ -75,6 +75,7 @@ export class Bot {
       if (!s || !w.assist) continue;
       if (s.kind === 'rail' && s.ammo > 0) out.fire[i] = s.charge < 1;
       else if (s.kind === 'flak' && s.ammo > 0) out.fire[i] = dist < 60 && (this.sloppy > 0.5 || !isHot(s) || w.gap < 200);
+      else if (s.ammo > 0 && s.kind !== 'mine') out.fire[i] = dist < 340 && (!isHot(s) || w.gap < 200);
       else out.fire[i] = this.hold % 1.2 < 0.1;
     }
     return out;

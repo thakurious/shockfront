@@ -201,7 +201,7 @@ function rip(w: World, e: Enemy, m: Module, away: Vector3) {
   const vel = b.copy(away).multiplyScalar(70).add(e.vel).clone();
   const o = m.kind === 'plate' || m.kind === 'emitter'
     ? w.addBody('plate', m.world, vel, 2.2, 40)
-    : w.addBody(m.kind as Body['shape'], m.world, vel, 1.6, 20, m.kind as Body['weapon'], 1);
+    : w.addBody(m.kind as Body['shape'], m.world, vel, 1.6, 20, m.kind as Body['weapon'], 1, m.spec);
   t.enemy = t.module = null;
   t.body = o;
   t.strain = 0;

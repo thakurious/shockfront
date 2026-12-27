@@ -3,6 +3,7 @@ import { Fn, abs, atan, cameraPosition, dot, float, length, max, normalize, posi
 import { Forge, vec, type Paint } from '../forge/kit';
 import { CSS, M_PER_U } from '../render/palette';
 import { keyName, settings } from '../settings';
+import { weaponMaxAmmo } from '../sim/arsenal';
 import { HELM } from '../sim/helm';
 import type { OpenWorld } from '../sim/openWorld';
 import { isHot, mountShots, planMount } from '../sim/weapons';
@@ -419,8 +420,8 @@ export class Cockpit {
     const tCol = t.mode === 'rip' ? CSS.take : t.mode === 'idle' ? '#c8d6de' : CSS.ice;
     this.pill(g, tLabel, W - 26, 38, 19, tCol, t.mode === 'rip' ? 'rgba(255,138,61,0.22)' : 'rgba(166,220,232,0.10)', t.mode === 'rip' ? CSS.take : 'rgba(166,220,232,0.38)', 'right');
 
-    const towed = t.body?.weapon ? { kind: t.body.weapon, shots: mountShots(t.body.weapon, t.body.charge) }
-      : t.module && t.module.kind !== 'plate' && t.module.kind !== 'core' && t.module.kind !== 'emitter' ? { kind: t.module.kind, shots: T[t.module.kind].ammo } : null;
+    const towed = t.body?.weapon ? { kind: t.body.weapon, shots: mountShots(t.body.weapon, t.body.charge, t.body.spec), spec: t.body.spec }
+      : t.module && t.module.kind !== 'plate' && t.module.kind !== 'core' && t.module.kind !== 'emitter' ? { kind: t.module.kind, shots: weaponMaxAmmo(t.module.kind, t.module.spec), spec: t.module.spec } : null;
     const plan = towed && planMount(w.player.slots, towed.kind);
 
     const bw = 348, bh = 128;
@@ -448,18 +449,23 @@ export class Cockpit {
         return;
       }
       g.save(); g.translate(x + 14, y + 12); g.scale(1.85, 1.85); g.strokeStyle = col; g.lineWidth = 1.9; g.stroke(iconPath(shown)); g.restore();
-      const shortName = PART_NAMES[shown].toUpperCase().replace(' CANNON', '');
-      this.text(g, shortName, x + 68, y + 40, 26, '#f6f3ec');
+      const shortName = PART_NAMES[shown].toUpperCase().replace(' CANNON', '').replace(' DISCHARGER', '');
+      this.text(g, shortName, x + 68, y + 36, 23, '#f6f3ec');
+      const specTag = s?.spec?.tag ?? incoming?.spec?.tag;
+      if (specTag) this.text(g, specTag, x + 68, y + 57, 15, col, 'left', 'B612', 700);
 
       if (out) {
         const flash = Math.sin(this.clock * 14) > 0;
         this.text(g, 'EMPTY — THROW', x + 16, y + 88, 22, flash ? CSS.take : '#ffaa66');
       } else {
-        const max = s?.max ?? T[shown].ammo, have = s ? s.ammo : 0, gain = incoming ? Math.min(max, have + incoming.shots) : have;
+        const max = s?.max ?? weaponMaxAmmo(shown, incoming?.spec), have = s ? s.ammo : 0, gain = incoming ? Math.min(max, have + incoming.shots) : have;
         const barW = bw - 102;
-        const pw = Math.min(28, barW / max - 5);
-        for (let k = 0; k < max; k++) {
-          g.fillStyle = k < have ? col : k < gain ? 'rgba(255, 138, 61, 0.65)' : 'rgba(220, 230, 238, 0.16)';
+        const cells = Math.min(10, max);
+        const pw = Math.min(28, barW / cells - 5);
+        const fillHave = max > 10 ? Math.ceil((have / max) * cells) : have;
+        const fillGain = max > 10 ? Math.ceil((gain / max) * cells) : gain;
+        for (let k = 0; k < cells; k++) {
+          g.fillStyle = k < fillHave ? col : k < fillGain ? 'rgba(255, 138, 61, 0.65)' : 'rgba(220, 230, 238, 0.16)';
           g.fillRect(x + 16 + k * (pw + 5), y + 66, pw, 20);
         }
         this.text(g, `${have}/${max}`, x + bw - 14, y + 84, 23, '#f2eee6', 'right');
@@ -492,7 +498,7 @@ export class Cockpit {
   /** Center Holo: High-contrast 3D rotating tactical radar, shockwaves, contacts, and BIG front distance/rate readout. */
   private scanner(w: OpenWorld) {
     const { g } = this;
-    this.text(g, 'RADAR', 26, 39, 24, CSS.ice, 'left');
+    this.text(g, `Z${w.zone} · ${Math.round(w.escapeProgress * 100)}% RIM`, 26, 39, 22, CSS.ice, 'left');
     const n = w.enemies.length;
     this.pill(g, n ? `${n} HOSTILE${n === 1 ? '' : 'S'}` : 'CLEAR', W - 26, 38, 19, n ? '#ff6a5c' : '#9fb2be', n ? 'rgba(255, 69, 52, 0.18)' : 'rgba(166, 220, 232, 0.08)', n ? 'rgba(255, 85, 68, 0.7)' : 'rgba(166, 220, 232, 0.28)', 'right');
 
@@ -541,11 +547,12 @@ export class Cockpit {
     g.lineWidth = 10 + 8 * w.heat; g.globalAlpha = (0.55 + 0.45 * flat) * (0.85 + 0.15 * Math.sin(this.clock * (4 + w.heat * 12)));
     g.beginPath(); g.ellipse(cx, cy, rx + 8, ry + 8, 0, a - half, a + half); g.stroke(); g.globalAlpha = 1;
 
-    // Sites, loose weapons, and large high-contrast 3D enemy blips!
+    // Sites (critical countdown sites pulse molten amber!), loose weapons, and large high-contrast 3D enemy blips!
     for (const s of w.sites) {
       if (s.gone || s === w.place) continue;
       const o = place(v.copy(s.pos).sub(w.origin).sub(w.player.pos).clone());
-      g.strokeStyle = 'rgba(232, 226, 212, 0.56)'; g.lineWidth = 2;
+      const crit = w.isCritical(s);
+      g.strokeStyle = crit ? CSS.take : 'rgba(232, 226, 212, 0.56)'; g.lineWidth = crit ? 2.8 : 2;
       g.beginPath(); g.moveTo(o.x, o.y - 6); g.lineTo(o.x + 6, o.y); g.lineTo(o.x, o.y + 6); g.lineTo(o.x - 6, o.y); g.closePath(); g.stroke();
     }
     for (const b of w.bodies) if (b.weapon && !b.held) { const o = place(b.pos.clone().sub(w.player.pos)); g.fillStyle = CSS[b.weapon]; g.fillRect(o.x - 5, o.y - o.up - 5, 10, 10); }
@@ -720,6 +727,7 @@ export class Cockpit {
     else if (w.pulsarHit > 0.15) { alert = 'PULSAR BEAM — EMP INTERFERENCE'; alertCol = '#7ae2f5'; }
     else if (w.cme.state === 'active') { alert = w.cmeCovered ? 'CME SQUALL — COVERED' : 'CME RADIATION SQUALL — SEEK COVER'; alertCol = w.cmeCovered ? CSS.ice : '#ff9848'; }
     else if (w.cme.state === 'warn') { alert = `CME INBOUND (${Math.ceil(w.cme.timer)}s) — SEEK COVER`; alertCol = '#ff9848'; }
+    else if (w.slingshot > 0.15) { alert = `GRAVITY ASSIST +${Math.round(w.slingshot * 35)}%`; alertCol = CSS.ice; }
     else if (w.sheltered && w.gap < 15000) { alert = 'UMBRA SHADOW — RADIATION SHIELDED'; alertCol = CSS.ice; }
     else if (w.heat > 0.68 && !w.sheltered) { alert = 'RADIATION / EMP INTERFERENCE'; alertCol = '#ff9848'; }
     else if (w.player.shield <= 0) { alert = 'SHIELD OFFLINE'; alertCol = '#ff5848'; }

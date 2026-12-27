@@ -1,5 +1,6 @@
 import { settings } from '../settings';
-import type { Slot, WeaponKind } from '../sim/types';
+import { weaponMaxAmmo } from '../sim/arsenal';
+import type { Slot, WeaponKind, WeaponSpec } from '../sim/types';
 import { isHot, mountShots, planMount } from '../sim/weapons';
 import type { World } from '../sim/world';
 import { M_PER_U } from '../render/palette';
@@ -22,7 +23,7 @@ class Data {
 }
 
 /** What the mounts would do with the weapon you're about to have. */
-interface Incoming { kind: WeaponKind; shots: number }
+interface Incoming { kind: WeaponKind; shots: number; spec?: WeaponSpec }
 
 /** One weapon mount: the plate beside the ship plan that says what's bolted there and what state it's in. */
 class Mount {
@@ -51,18 +52,21 @@ class Mount {
 
   update(s: Slot | null, incoming: Incoming | null) {
     const kind = s?.kind ?? null, shown = kind ?? incoming?.kind ?? null;
-    if (shown !== this.kind) {
+    const max = s?.max ?? (shown ? weaponMaxAmmo(shown, incoming?.spec) : 0);
+    if (shown !== this.kind || this.pips.length !== Math.min(12, max)) {
       this.kind = shown;
       this.icon.innerHTML = shown ? iconMarkup(shown) : '';
-      const max = shown ? T[shown].ammo : 0;
-      this.pips = Array.from({ length: max }, () => h('i', {}));
+      this.pips = Array.from({ length: Math.min(12, max) }, () => h('i', {}));
       this.shots.replaceChildren(...this.pips);
       this.data.style('--kind', shown ? `var(--${shown})` : 'transparent');
     }
     const burnt = !!s && s.ammo <= 0, left = s ? s.ammo : 0, gain = incoming ? (s && s.kind === incoming.kind ? Math.min(s.max, left + incoming.shots) : incoming.shots) : 0;
+    const pipLeft = max > 12 ? Math.ceil((left / Math.max(1, max)) * 12) : left;
+    const pipGain = max > 12 ? Math.ceil((gain / Math.max(1, max)) * 12) : gain;
     this.data.set('state', incoming ? 'incoming' : !s ? 'open' : burnt ? 'burnt' : s.ammo / s.max <= 0.34 ? 'low' : 'ready');
-    this.name.set(shown ? PART_NAMES[shown] : 'Open mount');
-    this.pips.forEach((p, i) => { const c = i < left && s?.kind === shown ? 'full' : i < gain ? 'gain' : ''; if (p.className !== c) p.className = c; });
+    const tag = s?.spec?.tag ?? incoming?.spec?.tag;
+    this.name.set(shown ? (tag ? `${PART_NAMES[shown]} · ${tag}` : PART_NAMES[shown]) : 'Open mount');
+    this.pips.forEach((p, i) => { const c = i < pipLeft && s?.kind === shown ? 'full' : i < pipGain ? 'gain' : ''; if (p.className !== c) p.className = c; });
     this.note.set(incoming ? (!s ? `${gain} shots, mounts here` : s.kind === incoming.kind ? `+${gain - left} ${gain - left === 1 ? 'shot' : 'shots'}` : `Throws your spent ${PART_NAMES[s.kind].toLowerCase()} clear`) : burnt ? 'Burnt out. Throw it' : '');
     this.data.style('--heat', String(Math.round((s?.heat ?? 0) * 40) / 40));
     this.data.set('hot', String(!!s && !burnt && isHot(s)));
@@ -198,8 +202,8 @@ export class Instruments {
     this.speed.set(String(Math.round(p.vel.length() * M_PER_U)));
 
     // Something on the line, or already torn loose: show where it will go before it gets there.
-    const t = w.tether, towed = t.body?.weapon ? { kind: t.body.weapon, shots: mountShots(t.body.weapon, t.body.charge) }
-      : t.module && t.module.kind !== 'plate' && t.module.kind !== 'core' && t.module.kind !== 'emitter' ? { kind: t.module.kind, shots: T[t.module.kind].ammo } : null;
+    const t = w.tether, towed = t.body?.weapon ? { kind: t.body.weapon, shots: mountShots(t.body.weapon, t.body.charge, t.body.spec), spec: t.body.spec }
+      : t.module && t.module.kind !== 'plate' && t.module.kind !== 'core' && t.module.kind !== 'emitter' ? { kind: t.module.kind, shots: weaponMaxAmmo(t.module.kind, t.module.spec), spec: t.module.spec } : null;
     const plan = towed && planMount(p.slots, towed.kind);
     this.mounts.forEach((m, i) => {
       const s = p.slots[i];

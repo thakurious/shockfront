@@ -1,7 +1,7 @@
 import type { SectorKind } from './sim/sectors';
 import type { EnemyType, HurtCause, SimEvent, WeaponKind } from './sim/types';
 import type { World } from './sim/world';
-import { noKills } from './records';
+import { noKills, noParts } from './records';
 import { M_PER_U } from './render/palette';
 
 export interface Mark { t: number; kind: 'sector' | 'region' | 'part' | 'kill' | 'hull' | 'end'; n?: number; name?: string; place?: SectorKind; part?: WeaponKind | 'plate'; enemy?: EnemyType }
@@ -26,7 +26,7 @@ export class Recorder {
   static blank(): RunSummary {
     return {
       time: 0, score: 0, sector: 0, place: 'belt', maxMult: 1, maxRisk: 1, riskTime: 0, distance: 0, topSpeed: 0, kills: noKills(), thrownKills: 0, friendlyFire: 0,
-      parts: { rail: 0, flak: 0, mine: 0, plate: 0 }, totalParts: 0, cause: null, shield: [], marks: [],
+      parts: noParts(), totalParts: 0, cause: null, shield: [], marks: [],
     };
   }
 

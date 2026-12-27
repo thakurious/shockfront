@@ -5,7 +5,9 @@ import { agility, HELM } from '../src/sim/helm';
 import { O, OpenWorld } from '../src/sim/openWorld';
 import { ROCK_SHAPES, shapeOf } from '../src/sim/rockShape';
 import { distToHulk, hillClearance, KM, SHIP_CLASSES, Space, type HullClass } from '../src/sim/space';
+import { hunter } from '../src/forge/hunters';
 import { vessel, type HullSpec } from '../src/forge/vessel';
+import { ALL_WEAPONS, MAKER_PROFILES, makerFromSeed, resolveStats, rollWeaponSpec } from '../src/sim/arsenal';
 import { ARRIVE, capitalParts, commission, KIND, MASS, spawnEnemy } from '../src/sim/enemies';
 import { ballsOf } from '../src/sim/space';
 import type { EnemyType, Input } from '../src/sim/types';
@@ -441,6 +443,73 @@ describe('a lancer', () => {
     };
     expect(rate({})).toBeGreaterThan(0.55);
     expect(rate({ dPitch: 0.35 })).toBeLessThan(0.15);
+  });
+});
+
+describe('Phase 4 & 5: Modular arsenal, blueprint forge, and vast-system survival loop', () => {
+  it('rolls and fires all 10 modular weapon chassis across barrel/payload/manufacturer mods', () => {
+    const w = quiet(42);
+    w.asteroids = [];
+    const target = spawnEnemy(w, 'hulk', new Vector3(0, 0, -140));
+    target.vel.set(0, 0, 0);
+    w.face(0, 0);
+    for (let i = 0; i < ALL_WEAPONS.length; i++) {
+      const kind = ALL_WEAPONS[i];
+      const spec = rollWeaponSpec(kind, 100 + i * 37, true);
+      const st = resolveStats(kind, spec);
+      expect(st.ammo).toBeGreaterThan(0);
+      expect(st.damage).toBeGreaterThan(0);
+      expect(spec.tag.length).toBeGreaterThan(0);
+      w.player.slots[0] = { kind, ammo: st.ammo, max: st.ammo, cooldown: 0, charge: 0, heat: 0, spec };
+      if (kind === 'rail') {
+        for (let k = 0; k < 25; k++) w.step({ ...idle, fire: [true, false, false, false] }, DT);
+        w.step({ ...idle, fire: [false, false, false, false] }, DT);
+      } else {
+        w.step({ ...idle, fire: [true, false, false, false] }, DT);
+      }
+      expect(w.player.slots[0]!.ammo).toBeLessThan(st.ammo);
+    }
+    // Verify enemy forge builds cleanly across all 4 manufacturers & new ship classes (interceptor & gunship)!
+    const makers = new Set<string>();
+    for (let s = 1; s <= 24; s++) {
+      makers.add(makerFromSeed(s));
+      for (const type of ['interceptor', 'gunship'] as const) {
+        const built = hunter({ type, look: s * 97, capital: null, mounts: [] });
+        expect(built.cast.position.length).toBeGreaterThan(300);
+        expect(built.marks.length).toBeGreaterThanOrEqual(4);
+      }
+    }
+    expect(makers.size).toBe(Object.keys(MAKER_PROFILES).length);
+  });
+
+  it('computes real site TTI countdowns, gravity-assist slingshots, orbital zones, and Heliopause Escape Gate', () => {
+    const w = quiet(17);
+    const site = w.sites[0];
+    expect(site).toBeDefined();
+    // Place player & front 40s behind site -> enters CRITICAL SALVAGE state!
+    w.origin.copy(site.pos);
+    w.radius = site.pos.distanceTo(w.star) - O.front.speed * 40;
+    expect(w.siteTTI(site)).toBeGreaterThan(10);
+    expect(w.isCritical(site)).toBe(true);
+
+    // Gravity-assist slingshot skimming tangentially past a planet!
+    const p = w.planets[0]!;
+    const away = p.pos.clone().sub(w.star).normalize();
+    const tang = new Vector3(-away.z, 0, away.x).normalize();
+    w.origin.copy(p.pos).addScaledVector(away, p.radius * 1.4);
+    w.player.pos.set(0, 0, 0);
+    w.player.vel.copy(tang).multiplyScalar(75);
+    w.step(idle, DT);
+    expect(w.slingshot).toBeGreaterThan(0.1);
+
+    // Flying through the Heliopause Escape Gate triggers Zone 4 + escaped event!
+    w.origin.copy(w.space.escapeGate.pos);
+    w.player.pos.set(0, 0, 0);
+    w.events = [];
+    w.step(idle, DT);
+    expect(w.zone).toBe(4);
+    expect(w.escaped).toBe(true);
+    expect(w.events.some((e) => e.t === 'escaped')).toBe(true);
   });
 });
 

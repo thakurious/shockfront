@@ -410,42 +410,49 @@ export class OpenView extends View {
       case 'flak': {
         const foe = e.owner ? w.enemies.find((x) => x.id === e.owner) : undefined, from = foe?.vel ?? me.vel, big = e.owner ? (foe?.capital ? 9 : 4.6) : 3.4;
         let at = v3.copy(e.pos).clone();
+        const isLight = e.weapon === 'rotary' || e.weapon === 'repeater';
+        const isSwarm = e.weapon === 'swarm';
         if (!e.owner) {
           const i = this.mountOf(w, e.pos), m = this.mountsAt[i];
           at = v3.set(m[0], m[1], m[2] - 1.05).applyQuaternion(this.shipQuat).add(me.pos).clone();
-          this.knock[i] = 1; this.glowing[i] = Math.min(1, this.glowing[i] + 0.34);
+          this.knock[i] = isLight ? 0.35 : 1; this.glowing[i] = Math.min(1, this.glowing[i] + (isLight ? 0.12 : 0.34));
           this.cabin.fired(i);
-          this.jolt.z += 0.55; this.jolt.w += Math.sign(m[0]) * 0.16; this.sway.z += 9;
-          this.kick(0.5);
-          for (let k = 0; k < 4; k++) this.eject(m[0] + Math.sign(m[0]) * 0.35, m[1], m[2] + 0.2, Math.sign(m[0]), 0.2, 0.7);
+          this.jolt.z += isLight ? 0.16 : 0.55; this.jolt.w += Math.sign(m[0]) * (isLight ? 0.05 : 0.16); this.sway.z += isLight ? 2.5 : 9;
+          this.kick(isLight ? 0.14 : 0.5);
+          for (let k = 0; k < (isLight ? 1 : 4); k++) this.eject(m[0] + Math.sign(m[0]) * 0.35, m[1], m[2] + 0.2, Math.sign(m[0]), 0.2, 0.7);
         }
-        // Four barrels let go within a few thousandths of a second of each other.
-        this.flashes.add(at, e.dir, big * 1.9, 0.07, 0.62, from); this.flashes.add(v.copy(at).addScaledVector(e.dir, big * 0.15), e.dir, big * 1.1, 0.045, 0.55, from);
-        // From the seat the blast is right against the glass, where a flash and smoke say it better.
-        if (e.owner || !this.inside) B.add(v.copy(at).addScaledVector(e.dir, big * 0.5), { kind: 'jet', radius: big * 0.95, dur: 0.26, after: 0.55, dir: e.dir, vel: v2.copy(from).addScaledVector(e.dir, 34), drag: 2.6, hot: 1.2, soot: 0.4 });
-        for (let k = 0; k < 6; k++) this.puffs.add(v.copy(at).addScaledVector(e.dir, big * (0.2 + k * 0.32)).addScaledVector(v2.randomDirection(), big * 0.16), { to: big * (0.42 + Math.random() * 0.4), from: big * 0.1, life: 1 + Math.random() * 1.3, vel: v2.randomDirection().multiplyScalar(5).addScaledVector(from, 0.93).addScaledVector(e.dir, 34 - k * 4), drag: 2.2, pale: 0.35, thick: 0.62, hot: 0.5 });
-        E.burst(at, e.hot ? 70 : 40, 130, 0.4, HOT, { dir: e.dir, cone: 0.24, vel: from });
-        E.burst(at, 18, 60, 0.35, HOT, { cone: 1, vel: from });
-        this.light(at, FIRE, e.owner ? 1300 : 380, 0.12);
+        const scale = isLight ? 0.45 : isSwarm ? 0.65 : 1;
+        this.flashes.add(at, e.dir, big * 1.9 * scale, 0.07, 0.62, from); this.flashes.add(v.copy(at).addScaledVector(e.dir, big * 0.15), e.dir, big * 1.1 * scale, 0.045, 0.55, from);
+        if (!isLight && (e.owner || !this.inside)) B.add(v.copy(at).addScaledVector(e.dir, big * 0.5), { kind: 'jet', radius: big * 0.95 * scale, dur: 0.26, after: 0.55, dir: e.dir, vel: v2.copy(from).addScaledVector(e.dir, 34), drag: 2.6, hot: 1.2, soot: 0.4 });
+        for (let k = 0; k < (isLight ? 2 : 6); k++) this.puffs.add(v.copy(at).addScaledVector(e.dir, big * (0.2 + k * 0.32)).addScaledVector(v2.randomDirection(), big * 0.16), { to: big * scale * (0.42 + Math.random() * 0.4), from: big * 0.1, life: 1 + Math.random() * 1.3, vel: v2.randomDirection().multiplyScalar(5).addScaledVector(from, 0.93).addScaledVector(e.dir, 34 - k * 4), drag: 2.2, pale: isSwarm ? 0.8 : 0.35, thick: 0.62, hot: 0.5 });
+        E.burst(at, isLight ? 14 : e.hot ? 70 : 40, 130, 0.4, HOT, { dir: e.dir, cone: 0.24, vel: from });
+        E.burst(at, isLight ? 6 : 18, 60, 0.35, HOT, { cone: 1, vel: from });
+        this.light(at, e.weapon === 'repeater' ? [0.75, 1.1, 1.3] : FIRE, e.owner ? 1300 : 380, 0.12);
         return;
       }
       case 'rail': {
         const foe = e.owner !== 0, out = v3.copy(e.path[1] ?? e.path[0]).sub(e.path[0]).normalize().clone(), from = foe ? w.enemies.find((x) => x.id === e.owner)?.vel ?? ZERO : me.vel;
         let at = e.path[0].clone(), big = foe ? 8 : 3.2;
+        const beamKind = e.beam ?? 'rail';
         if (!foe) {
           const i = this.mountOf(w, at), m = this.mountsAt[i];
-          at = v.set(m[0], m[1], m[2] - 3.05).applyQuaternion(this.shipQuat).add(me.pos).clone();
-          this.knock[i] = 1.5; this.glowing[i] = Math.min(1, this.glowing[i] + 0.6 * e.power);
+          at = v.set(m[0], m[1], m[2] - (beamKind === 'rail' ? 3.05 : 2.1)).applyQuaternion(this.shipQuat).add(me.pos).clone();
+          this.knock[i] = beamKind === 'rail' ? 1.5 : 0.65; this.glowing[i] = Math.min(1, this.glowing[i] + 0.45 * e.power);
           this.cabin.fired(i);
-          this.jolt.z += 0.95; this.jolt.w += Math.sign(m[0]) * 0.22; this.sway.z += 15;
-          this.kick(0.85);
+          this.jolt.z += beamKind === 'rail' ? 0.95 : 0.32; this.jolt.w += Math.sign(m[0]) * 0.16; this.sway.z += beamKind === 'rail' ? 15 : 5;
+          this.kick(beamKind === 'rail' ? 0.85 : 0.35);
         }
-        this.wakes.add([at, ...e.path.slice(1)], foe ? 0.75 : 0.3 + 0.32 * e.power, 0.55 + 0.45 * e.power, foe, 2.6);
-        // Nothing burns to throw the slug; what flashes is the skin of the rails boiling off.
-        this.flashes.add(at, out, big * 2.2, 0.06, 0.6, from); this.flashes.add(at, v2.copy(out).negate(), big * 0.7, 0.05, 0.35, from);
-        for (let k = 0; k < 7; k++) this.puffs.add(v.copy(at).addScaledVector(out, big * k * 0.22), { to: big * (0.3 + Math.random() * 0.34), from: 0.2, life: 0.9 + Math.random() * 1.2, vel: v2.randomDirection().multiplyScalar(9).addScaledVector(from, 0.95).addScaledVector(out, 20), drag: 2.4, pale: 0.4, thick: 0.42, hot: 0.85 });
-        E.burst(at, 50, 150, 0.35, HOT, { dir: out, cone: 0.16, vel: from }); E.burst(at, 34, 60, 0.7, HOT, { vel: from });
-        this.light(at, [0.8, 0.88, 1.25], foe ? 2600 : 460, 0.1);
+        const wakePath = [at, ...e.path.slice(1)];
+        this.wakes.add(wakePath, foe ? 0.75 : (beamKind === 'lance' ? 0.42 : beamKind === 'arc' ? 0.24 : 0.3 + 0.32 * e.power), 0.55 + 0.45 * e.power, beamKind === 'lance' ? true : foe, beamKind === 'arc' ? 0.85 : beamKind === 'lance' ? 1.4 : 2.6);
+        if (beamKind === 'arc' && wakePath.length >= 2) {
+          this.ribbons.add(wakePath, wakePath.length, this.camera.position, [0.95, 2.2, 4.5], () => [0.22, 1.4]);
+        } else if (beamKind === 'lance' && wakePath.length >= 2) {
+          this.ribbons.add(wakePath, wakePath.length, this.camera.position, [4.2, 2.2, 0.75], () => [0.28, 1.5]);
+        }
+        this.flashes.add(at, out, big * (beamKind === 'rail' ? 2.2 : 1.3), 0.06, 0.6, from); this.flashes.add(at, v2.copy(out).negate(), big * 0.7, 0.05, 0.35, from);
+        for (let k = 0; k < (beamKind === 'rail' ? 7 : 3); k++) this.puffs.add(v.copy(at).addScaledVector(out, big * k * 0.22), { to: big * (0.3 + Math.random() * 0.34), from: 0.2, life: 0.9 + Math.random() * 1.2, vel: v2.randomDirection().multiplyScalar(9).addScaledVector(from, 0.95).addScaledVector(out, 20), drag: 2.4, pale: 0.4, thick: 0.42, hot: 0.85 });
+        E.burst(at, beamKind === 'rail' ? 50 : 24, 150, 0.35, HOT, { dir: out, cone: 0.16, vel: from }); E.burst(at, 20, 60, 0.7, HOT, { vel: from });
+        this.light(at, beamKind === 'lance' ? [1.6, 0.9, 0.35] : [0.7, 1.05, 1.65], foe ? 2600 : 460, 0.12);
         return;
       }
       case 'mineLaunch': {
@@ -719,7 +726,7 @@ export class OpenView extends View {
       s.hull.geometry = e.pos.distanceTo(this.camera.position) > (e.capital ? 2600 : e.type === 'hulk' ? 420 : 230) ? made.away! : made.near;
       // Turrets follow you, as far as their mounts let them.
       if (e.capital) for (const m of e.modules) {
-        const mesh = m.kind === 'flak' ? s.parts.get(m.id) : undefined;
+        const mesh = m.kind !== 'core' && m.kind !== 'plate' && m.kind !== 'emitter' && m.kind !== 'rail' && m.kind !== 'mine' ? s.parts.get(m.id) : undefined;
         if (!mesh) continue;
         v.subVectors(w.player.pos, m.world).normalize().applyQuaternion(q.copy(e.quat).invert());
         const up = v.dot(m.out!);
@@ -986,7 +993,29 @@ export class OpenView extends View {
       }
     }
     for (const [bc, g] of this.beaconMeshes) if (!w.beacons.includes(bc)) g.visible = false;
+    // Monumental Heliopause Escape Gate at the outer rim of the star system!
+    if (!this.escapeGateMesh) {
+      const eg = new THREE.Group();
+      const outer = new THREE.Mesh(new THREE.TorusGeometry(w.space.escapeGate.radius, 11, 16, 72), this.hardware);
+      const inner = new THREE.Mesh(new THREE.TorusGeometry(w.space.escapeGate.radius * 0.78, 5, 12, 64), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.85, 2.2, 2.8) }));
+      const portal = new THREE.Mesh(
+        new THREE.CircleGeometry(w.space.escapeGate.radius * 0.76, 64),
+        new THREE.MeshBasicMaterial({ color: new THREE.Color(0.28, 0.88, 1.25), transparent: true, opacity: 0.34, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }),
+      );
+      const away = w.star.clone().negate().normalize();
+      eg.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), away);
+      eg.userData.inner = inner;
+      eg.add(outer, inner, portal);
+      this.scene.add(eg);
+      this.escapeGateMesh = eg;
+    }
+    this.escapeGateMesh.position.copy(w.space.escapeGate.pos).sub(w.origin);
+    this.escapeGateMesh.visible = this.escapeGateMesh.position.length() < 2600 * KM;
+    if (this.escapeGateMesh.visible) {
+      (this.escapeGateMesh.userData.inner as THREE.Mesh).rotation.z = w.time * 0.45;
+    }
   }
+  private escapeGateMesh: THREE.Group | null = null;
 
   private readonly globe = new THREE.SphereGeometry(1, 128, 96);
   private readonly chip = rockGeometry(1, 4);
@@ -1326,11 +1355,23 @@ export class OpenView extends View {
     T_.begin();
     for (const s of w.shots) {
       const mine = s.owner === 0, pulse = s.kind === 'pulse', speed = s.vel.length(), dir = v2.copy(s.vel).divideScalar(Math.max(1, speed));
-      // No line behind it before it has flown that far.
       const born = this.born.get(s) ?? (this.born.set(s, s.life + this.step), s.life + this.step);
-      T_.add(s.pos, dir, speed * Math.min(born - s.life, pulse ? 0.021 : mine ? 0.013 : 0.03), pulse ? 0.062 : mine ? 0.06 : 0.19, pulse ? SHOT.pulse : mine ? SHOT.flak : SHOT.foe);
+      const col: RGB = !mine ? SHOT.foe
+        : s.kind === 'mortar' ? [7.5, 2.3, 0.65]
+        : s.kind === 'missile' ? [6.2, 3.0, 1.2]
+        : s.kind === 'repeater' ? [2.2, 5.4, 6.2]
+        : s.kind === 'harpoon' ? [6.4, 5.2, 3.6]
+        : s.kind === 'rotary' ? [6.0, 4.4, 1.6]
+        : pulse ? SHOT.pulse : SHOT.flak;
+      const width = s.kind === 'mortar' ? 0.55 : s.kind === 'harpoon' ? 0.16 : s.kind === 'missile' ? 0.13 : pulse ? 0.062 : mine ? 0.06 : 0.19;
+      const tail = s.kind === 'mortar' ? 0.03 : s.kind === 'harpoon' ? 0.036 : s.kind === 'missile' ? 0.045 : pulse ? 0.021 : mine ? 0.013 : 0.03;
+      T_.add(s.pos, dir, speed * Math.min(born - s.life, tail), width, col);
+      // Homing micro-missiles leave crisp corkscrew smoke trails!
+      if (s.kind === 'missile' && Math.random() < this.step * 24) {
+        this.puffs.add(s.pos, { to: 1.15, from: 0.22, life: 0.65, vel: v.copy(s.vel).multiplyScalar(0.1), drag: 2.6, pale: 0.75, thick: 0.45, hot: 0.55 });
+      }
       // Flak that meets nothing bursts anyway, and leaves its smudge.
-      if (!pulse && s.life <= this.step * 1.5 && !this.spent.has(s)) {
+      if (s.kind === 'pellet' && s.life <= this.step * 1.5 && !this.spent.has(s)) {
         this.spent.add(s);
         this.puffs.add(s.pos, { to: mine ? 1.9 + Math.random() : 1.5, from: 0.3, life: 1.3 + Math.random() * 1.2, vel: v.copy(s.vel).multiplyScalar(0.16), drag: 2.5, pale: 0.06, thick: 0.7, hot: 0.85 });
         this.embers.glow(s.pos, 0.9, 0.05, [3, 1.9, 0.9]);
