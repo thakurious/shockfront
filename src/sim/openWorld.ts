@@ -32,6 +32,7 @@ const LOCALS: Partial<Record<RegionKind, Partial<Record<EnemyType, number>>>> = 
 
 const clamp = (x: number, most: number) => Math.max(-most, Math.min(most, x));
 const a = new Vector3(), b = new Vector3(), c = new Vector3(), q = new Quaternion();
+const sa = new Vector3(), sb = new Vector3(), sc = new Vector3();
 const PLACE: SectorDef = { name: 'Open space', gain: '', risk: '', rocks: 0, wrecks: 0, guns: 0, ships: 1, hulks: 0.4, front: 1, score: 1, drive: 0, hull: 0 };
 /** A run put away for later. Space itself needs only its seed; this is everything that has happened in it since. */
 export interface SavedRun {
@@ -77,11 +78,22 @@ export class OpenWorld extends World {
   private wasTravel = false;
   private readonly found = new Set<string>();
   private readonly armed = new Set<string>();
+  /** Rocks already shattered by the supernova front so each breaks once into flying shrapnel. */
+  private readonly shattered = new Set<Rock>();
   /** The place whose guard you're fighting. */
   private guarding: Site | null = null;
   private nextCapital = O.capital.first;
-  /** Named ships met so far. */
-  met = 0;
+  /** Live dogfight telemetry so combat alignment & dizziness can be measured objectively. */
+  readonly combat = {
+    secs: 0, onTargetSecs: 0, overshoots: 0, rollRad: 0, deficitSum: 0, deficitN: 0,
+    get tot() { return this.secs > 0 ? this.onTargetSecs / this.secs : 0; },
+    get avgDeficit() { return this.deficitN > 0 ? this.deficitSum / this.deficitN : 0; },
+  };
+  private lastErrX = 0;
+  private lastErrY = 0;
+  private trackedId = 0;
+  /** Flight-control options wired from settings (relative mouse & optional auto-roll). */
+  controlMode: { relative: boolean; autoRoll: boolean } = { relative: false, autoRoll: false };
 
   constructor(seed = 1) {
     super(seed);
@@ -89,7 +101,7 @@ export class OpenWorld extends World {
     this.star = STAR.clone();
     this.enemies = []; this.bodies = []; this.events = []; this.gates = [];
     this.sector = 1;
-    this.look();
+    this.look(false);
   }
 
   /** Put the run away. */
@@ -120,7 +132,7 @@ export class OpenWorld extends World {
     for (const id of s.armed) w.armed.add(id);
     for (const o of s.loose) w.addBody(o.kind, a.fromArray(o.at).sub(w.origin), b.set(0, 0, 0), 1.6, o.life, o.kind, o.charge);
     w.updateAim();
-    w.look();
+    w.look(false);
     for (const x of w.sites) x.visited = w.found.has(x.id);
     w.events = [];
     return w;
@@ -141,9 +153,30 @@ export class OpenWorld extends World {
   gapAt(p: Vector3) { return p.distanceTo(this.star) - this.radius; }
   override get burnRange() { return O.front.burnRange; }
   override get frontSpeed() { const f = O.front; return (f.speed + f.chase * Math.max(0, this.gap)) * (1 + f.perMinute * (this.time / 60)); }
-  /** Distances here span five orders of magnitude, so closeness is felt on a log scale. */
-  override get heat() { const f = O.front; return Math.min(1, Math.max(0, 1 - Math.log(Math.max(1, this.gap) / f.heatFull) / Math.log(f.heatFrom / f.heatFull))); }
+  /** True when a planet stands between you and the dying star, shielding you in its leeward shadow cone. */
+  get sheltered(): boolean {
+    const p = this.abs(this.player.pos, sa), toStar = sb.subVectors(this.star, p), dStar = toStar.length();
+    if (dStar < 1) return false;
+    toStar.divideScalar(dStar);
+    for (const w of this.planets) {
+      if (this.gapAt(w.pos) < -w.radius * 2.5) continue;
+      sc.subVectors(w.pos, p);
+      const along = sc.dot(toStar);
+      if (along <= 0 || along >= dStar || along > w.radius * 8) continue;
+      const perpSq = sc.lengthSq() - along * along;
+      if (perpSq < (w.radius * 1.05) ** 2) return true;
+    }
+    return false;
+  }
+  /** Distances here span five orders of magnitude, so closeness is felt on a log scale. A planet's shadow cuts the heat. */
+  override get heat() {
+    const f = O.front, raw = Math.min(1, Math.max(0, 1 - Math.log(Math.max(1, this.gap) / f.heatFull) / Math.log(f.heatFrom / f.heatFull)));
+    return this.sheltered ? raw * 0.32 : raw;
+  }
   override get risk() { const g = this.gap, f = O.front; return 1 + Number(g < f.riskFar) + Number(g < f.riskMid) + Number(g < f.riskNear); }
+
+  /** Named ships met so far. */
+  met = 0;
 
   override step(input: Input, dt: number) {
     this.updateTravel(input, dt);
@@ -152,8 +185,42 @@ export class OpenWorld extends World {
     super.step(busy ? { ...input, fire: [false, false, false, false], tether: false, dash: false, drift: false } : input, dt);
     // Big guns push the ship round as well as back.
     for (const e of this.events) if ((e.t === 'flak' || e.t === 'rail') && e.owner === 0) this.helm.rate.x += e.t === 'rail' ? 0.3 * e.power : 0.16;
+    if (!this.player.dead && !busy) this.measureCombat(dt);
     if ((this.scan -= dt) <= 0) { this.scan = 0.25; this.look(); }
     if (this.player.pos.lengthSq() > 2400 ** 2) this.recentre();
+  }
+
+  /** Track objective dogfight metrics: Time-on-Target %, Angular Deficit Ratio, PIO Overshoots, and Roll per Kill. */
+  private measureCombat(dt: number) {
+    const p = this.player;
+    let near: Enemy | null = null, bestD = 480;
+    for (const e of this.enemies) {
+      if (e.dead || e.capital) continue;
+      const d = e.pos.distanceTo(p.pos);
+      if (d < bestD) { bestD = d; near = e; }
+    }
+    if (!near) { this.trackedId = 0; return; }
+    const m = this.combat;
+    m.secs += dt;
+    m.rollRad += Math.abs(this.helm.rate.z) * dt;
+    a.subVectors(near.pos, p.pos);
+    const d = Math.max(1, a.length()), dir = a.divideScalar(d);
+    if (dir.dot(this.aim) > Math.cos(12 * Math.PI / 180)) m.onTargetSecs += dt;
+    // Enemy perpendicular angular velocity around player vs player's available yaw/pitch turn authority.
+    b.subVectors(near.vel, p.vel);
+    const radial = b.dot(dir);
+    b.addScaledVector(dir, -radial);
+    const omegaEnemy = b.length() / d;
+    const playerTurn = HELM.rate.yaw * (p.drifting ? HELM.sliding : 0.85);
+    m.deficitSum += omegaEnemy / Math.max(0.1, playerTurn);
+    m.deficitN++;
+    // Count sign-flips of tracking error on the same target (Pilot-Induced Oscillation detector).
+    const ex = dir.dot(this.right), ey = dir.dot(this.up);
+    if (this.trackedId === near.id) {
+      if ((this.lastErrX > 0.04 && ex < -0.04) || (this.lastErrX < -0.04 && ex > 0.04)) m.overshoots++;
+      if ((this.lastErrY > 0.04 && ey < -0.04) || (this.lastErrY < -0.04 && ey > 0.04)) m.overshoots++;
+    } else { this.trackedId = near.id; }
+    this.lastErrX = ex; this.lastErrY = ey;
   }
 
   // ---- Getting around ----
@@ -162,7 +229,12 @@ export class OpenWorld extends World {
 
   protected override steer(input: Input, dt: number) {
     const p = this.player, h = this.helm;
-    h.steer(-input.dYaw, input.dPitch, input.roll ?? 0, p.vel.length(), { sliding: p.drifting || this.tether.mode === 'swing', travel: this.travel === 'on' }, dt);
+    h.steer(-input.dYaw, input.dPitch, input.roll ?? 0, p.vel.length(), {
+      sliding: p.drifting || this.tether.mode === 'swing',
+      travel: this.travel === 'on',
+      relative: this.controlMode.relative,
+      autoRoll: this.controlMode.autoRoll,
+    }, dt);
     if (input.throttle !== undefined) h.throttle = clamp(input.throttle, 1); else if (this.travel !== 'on') h.lever(input.forward, dt);
   }
 
@@ -336,7 +408,7 @@ export class OpenWorld extends World {
   // ---- What's around ----
 
   /** Work out what exists here. Runs a few times a second. */
-  private look() {
+  private look(live = true) {
     const at = this.abs(this.player.pos, new Vector3());
     this.sites = this.space.sitesNear(at, O.see);
     this.planets = this.space.planetsNear(at);
@@ -344,9 +416,20 @@ export class OpenWorld extends World {
     const [land] = this.regions;
     if (land.id !== this.seen) { if (this.seen) this.emit({ t: 'region', name: land.name, kind: land.kind }); this.seen = land.id; }
     for (const s of this.sites) {
-      if (!s.gone && this.gapAt(s.pos) < 0) { s.gone = true; if (this.found.has(s.id)) this.emit({ t: 'taken', name: s.name, world: false, pos: s.pos.clone(), radius: s.radius }); }
+      if (!s.gone && this.gapAt(s.pos) < 0) { s.gone = true; if (live && this.found.has(s.id)) this.emit({ t: 'taken', name: s.name, world: false, pos: s.pos.clone(), radius: s.radius }); }
     }
-    for (const w of this.planets) if (!w.gone && this.gapAt(w.pos) < 0) { w.gone = true; this.emit({ t: 'taken', name: w.kind === 'giant' ? 'A world' : 'A moon', world: true, pos: w.pos.clone(), radius: w.radius }); }
+    for (const w of this.planets) {
+      const gap = this.gapAt(w.pos);
+      if (!w.gone && gap < w.radius * 0.75) {
+        w.gone = true;
+        if (live) {
+          this.emit({ t: 'taken', name: w.kind === 'giant' ? 'A world' : 'A moon', world: true, pos: w.pos.clone(), radius: w.radius });
+          // Worlds actively struck nearby throw off a secondary shock wave you physically feel.
+          const dist = w.pos.distanceTo(at);
+          if (gap > -w.radius * 1.5 && dist < 90 * KM && this.waves.length < 4) this.waves.push(this.radius);
+        }
+      }
+    }
 
     const here = this.sites.filter((s) => !s.gone && s.pos.distanceTo(at) < s.radius + 700).sort((x, y) => x.pos.distanceTo(at) - y.pos.distanceTo(at))[0] ?? null;
     if (here && here !== this.place) this.arrive(here);
@@ -405,6 +488,38 @@ export class OpenWorld extends World {
 
   // ---- The front ----
 
+  protected override frontContact(dt: number) {
+    // Rocks swallowed near you shatter violently once, hurling superheated shrapnel ahead of the wall.
+    for (const r of this.asteroids) {
+      const rock = (r as Solid).rock;
+      if (!rock || this.shattered.has(rock)) continue;
+      if (this.gapTo(r.pos) <= r.radius * 0.45 && r.pos.distanceTo(this.player.pos) < 1500) {
+        this.shattered.add(rock);
+        this.emit({ t: 'impact', pos: r.pos.clone(), radius: Math.min(10, Math.max(2.5, r.radius * 0.35)) });
+        const out = this.away(r.pos, a).clone();
+        const lead = Math.max(r.radius * 0.75, 12 - this.gapTo(r.pos));
+        const count = r.radius > 16 ? 3 : 2;
+        for (let k = 0; k < count; k++) {
+          const dir = this.randomDir(b).multiplyScalar(0.45).add(out).normalize();
+          const speed = 65 + this.rng.next() * 70;
+          const pos = r.pos.clone().addScaledVector(out, lead).addScaledVector(dir, r.radius * 0.35);
+          this.addBody('chunk', pos, dir.multiplyScalar(speed), Math.min(4.2, 1.4 + r.radius * 0.08), 14, null, 0);
+        }
+      }
+    }
+    // Exposed near the naked supernova wall: feel real radiation pushback & thermal turbulence.
+    // Slip into a planet's dark umbra shadow and the buffeting drops to eerie dead calm.
+    if (!this.player.dead && this.travel !== 'on' && !this.sheltered && this.heat > 0.55) {
+      const k = (this.heat - 0.55) / 0.45;
+      const push = k * k * 28;
+      this.player.vel.addScaledVector(this.away(this.player.pos, a), push * dt);
+      const buff = k * k * 0.24 * dt;
+      this.helm.rate.x += Math.sin(this.time * 13.7) * buff;
+      this.helm.rate.y += Math.cos(this.time * 17.3) * buff;
+    }
+    super.frontContact(dt);
+  }
+
   protected override updateFront(dt: number) {
     const w = O.wave;
     this.radius += this.frontSpeed * dt;
@@ -417,10 +532,13 @@ export class OpenWorld extends World {
     this.waves = this.waves.map((r) => {
       const next = r + (this.frontSpeed + w.speed) * dt;
       if (r < at && next >= at && !this.player.dead) {
-        const power = 0.35 + 0.65 * this.heat;
-        this.player.vel.addScaledVector(this.away(this.player.pos, a), w.push * power);
-        for (const e of this.enemies) e.vel.addScaledVector(a, w.push * power * 0.8);
-        for (const o of this.bodies) if (!o.held) o.vel.addScaledVector(a, w.push * power);
+        const rawPower = 0.35 + 0.65 * this.heat;
+        const cover = this.sheltered ? 0.25 : 1;
+        const power = rawPower * cover;
+        const pushDir = this.away(this.player.pos, a);
+        this.player.vel.addScaledVector(pushDir, w.push * power);
+        for (const e of this.enemies) e.vel.addScaledVector(pushDir, w.push * rawPower * 0.8);
+        for (const o of this.bodies) if (!o.held) o.vel.addScaledVector(pushDir, w.push * rawPower);
         this.emit({ t: 'wave', hit: true, power });
       }
       return next;

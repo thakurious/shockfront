@@ -35,11 +35,17 @@ export class Nav {
     const nx = s.x, ny = s.y;
     view.project(p.copy(w.eye).addScaledVector(w.aim, 400), s, W, H);
     const ax = s.x, ay = s.y, far = Math.hypot(ax - nx, ay - ny), pull = Math.hypot(h.stick.x, h.stick.y);
+    // In virtual-stick mode, show a subtle reference ring around the nose so you always know where zero is.
+    if (!w.controlMode.relative && pull > 0.04) {
+      g.globalAlpha = 0.18;
+      line(CSS.bone2, 1, () => { g.arc(nx, ny, 48, 0, Math.PI * 2); });
+      g.globalAlpha = 1;
+    }
     // From the nose to the hand: the longer it is, the harder you're asking the ship to turn.
-    if (far > 26) {
+    if (far > 20) {
       const ux = (ax - nx) / far, uy = (ay - ny) / far;
-      g.globalAlpha = 0.25 + 0.5 * pull;
-      line(CSS.bone, 1.5, () => { g.moveTo(nx + ux * 12, ny + uy * 12); g.lineTo(ax - ux * 13, ay - uy * 13); });
+      g.globalAlpha = 0.22 + 0.45 * pull;
+      line(CSS.bone, 1.4, () => { g.moveTo(nx + ux * 12, ny + uy * 12); g.lineTo(ax - ux * 13, ay - uy * 13); });
       g.globalAlpha = 1;
     }
     // Sitting in the ship, the throttle is on the panel in front of you.
@@ -67,8 +73,8 @@ export class Nav {
     const list = w.sites.filter((x) => !x.gone && x !== w.place).map((x) => ({ x, d: x.pos.distanceTo(p.copy(w.player.pos).add(w.origin)) })).sort((a, b) => a.d - b.d).slice(0, 7);
     for (const { x, d } of list) {
       if (!view.project(p.copy(x.pos).sub(w.origin), s, W, H)) continue;
-      // Behind the dashboard.
-      if (view.cockpit && s.y > H * 0.58) continue;
+      // Behind the low panoramic glare-shield.
+      if (view.cockpit && s.y > H * 0.78) continue;
       const off = Math.hypot(s.x - W / 2, s.y - H / 2), look = off < 190;
       g.globalAlpha = (fighting ? 0.35 : 1) * (look ? 1 : 0.55);
       const r = look ? 7 : 5;

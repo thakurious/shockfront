@@ -75,7 +75,12 @@ function setMode(m: Mode) {
   hints.update(null);
 }
 /** Put a world on screen. */
-function show(w: OpenWorld) { world = w; view.showcase = w === lobby ? TITLE_SHOT : null; view.lookBack = false; view.load(w); hud.reset(); freeze = 0; slow = 1; diedAt = 0; }
+function show(w: OpenWorld) {
+  world = w;
+  world.controlMode = { relative: !botPlays && settings.mouseMode === 'relative', autoRoll: !botPlays && settings.autoRoll };
+  world.autoFire = botPlays || settings.autoFire;
+  view.showcase = w === lobby ? TITLE_SHOT : null; view.lookBack = false; view.load(w); hud.reset(); freeze = 0; slow = 1; diedAt = 0;
+}
 function toTitle() { setMode('title'); show(lobby); shell.show('title'); }
 
 /** Put the run away as it stands. */
@@ -180,19 +185,21 @@ function load() {
 
 // ---- Display ----
 let guard: CanvasGuard | null = null;
-const ratio = () => { switch (settings.resolution) { case 'high': return Math.min(devicePixelRatio, 2); case 'balanced': return Math.min(devicePixelRatio, 1); case 'fast': return Math.min(devicePixelRatio, 1) * 0.7; default: return Math.max(Math.min(devicePixelRatio, 1.25) * quality, 0.6); } };
+const ratio = () => { switch (settings.resolution) { case 'high': return Math.min(devicePixelRatio, 2); case 'balanced': return Math.min(devicePixelRatio, 1.25); case 'fast': return Math.min(devicePixelRatio, 1) * 0.75; default: return Math.max(Math.min(devicePixelRatio, 1.75) * quality, 0.85); } };
 function size() { const w = Math.max(1, Math.floor(innerWidth * ratio())), h = Math.max(1, Math.floor(innerHeight * ratio())); renderer.setDrawingBufferSize(...(guard?.safeSize(w, h) ?? [w, h]), 1); }
 function watch(real: number) {
   stats.frames++;
   stats.ms += (real * 1000 - stats.ms) * 0.05;
-  slowFrames = stats.ms > 21 ? slowFrames + 1 : 0;
-  if (settings.resolution === 'auto' && !params.has('fixed') && slowFrames > 80 && ratio() > 0.7) { quality *= 0.85; slowFrames = 0; size(); }
+  slowFrames = stats.ms > 28 ? slowFrames + 1 : 0;
+  if (settings.resolution === 'auto' && !params.has('fixed') && slowFrames > 120 && ratio() > 0.9) { quality *= 0.9; slowFrames = 0; size(); }
 }
 let settle = 0;
 function resize() { clearTimeout(settle); settle = window.setTimeout(size, 120); view.resize(innerWidth, innerHeight); hud.resize(innerWidth, innerHeight, Math.min(devicePixelRatio, 2)); nav.resize(innerWidth, innerHeight, Math.min(devicePixelRatio, 2)); }
 let resolution = settings.resolution, ready = false;
 onSettings((s) => {
   sound.setLevels(s);
+  world.controlMode = { relative: !botPlays && s.mouseMode === 'relative', autoRoll: !botPlays && s.autoRoll };
+  world.autoFire = botPlays || s.autoFire;
   view.tune({ fov: s.fov, glow: s.glow, lens: s.lens, shake: reducedMotion() ? 0 : s.shake });
   view.calm = reducedMotion(); view.softFlashes = s.softFlashes;
   document.documentElement.dataset.motion = reducedMotion() ? 'reduced' : 'full';

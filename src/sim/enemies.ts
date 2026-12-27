@@ -91,12 +91,12 @@ function lookAlong(quat: Quaternion, d: Vector3, amount: number) {
   quat.slerp(q.setFromRotationMatrix(mat), amount);
 }
 
-/** What each hull can really do, in open space. Thrust in u/s², turning in radians. */
+/** What each hull can really do, in open space. Slightly less agile than the player so skillful tracking always pays off. */
 export const MASS: Record<EnemyType, { main: number; side: number; turn: number; twist: number; stiff: number; bank: number }> = {
-  raider: { main: 50, side: 22, turn: 1.15, twist: 3.4, stiff: 7, bank: 0.075 },
-  lancer: { main: 44, side: 30, turn: 1.0, twist: 3, stiff: 6, bank: 0.05 },
-  sapper: { main: 64, side: 26, turn: 1.3, twist: 3.8, stiff: 7, bank: 0.08 },
-  warden: { main: 16, side: 10, turn: 0.5, twist: 0.8, stiff: 2.5, bank: 0.03 },
+  raider: { main: 46, side: 18, turn: 0.92, twist: 2.8, stiff: 6, bank: 0.065 },
+  lancer: { main: 40, side: 24, turn: 0.85, twist: 2.5, stiff: 5.5, bank: 0.045 },
+  sapper: { main: 54, side: 20, turn: 1.0, twist: 3.0, stiff: 6, bank: 0.065 },
+  warden: { main: 16, side: 10, turn: 0.48, twist: 0.8, stiff: 2.5, bank: 0.03 },
   capital: { main: 4, side: 2.5, turn: 0.06, twist: 0.04, stiff: 0.3, bank: 0 },
   hulk: { main: 9, side: 5, turn: 0.32, twist: 0.4, stiff: 1.8, bank: 0.03 },
 };
@@ -203,50 +203,53 @@ export function updateEnemies(w: World, dt: number) {
 }
 
 function raider(w: World, e: Enemy, dist: number, tokens: number, dt: number): number {
-  const cfg = T.raider, p = w.player;
+  const cfg = T.raider, p = w.player, open = w.heavy;
+  const orbitDist = open ? 155 : 92, fireAt = open ? 120 : cfg.fireRange, orbitSpeed = open ? cfg.speed * 0.62 : cfg.speed * 0.75;
   switch (e.state) {
     case 'circle':
-      // Orbit at a distance, always moving, waiting for a turn.
-      want.crossVectors(a, e.goal).normalize().multiplyScalar(cfg.speed * 0.75);
-      want.addScaledVector(a, ((dist - 92) / dist) * 0.7);
-      face.copy(want);
-      if (e.timer <= 0 && tokens > 0 && !p.dead) { e.state = 'approach'; e.timer = 6; tokens--; w.randomDir(e.goal); }
+      // Stage at readable range so angular velocity stays well below your turn rate until it commits to an attack pass.
+      want.crossVectors(a, e.goal).normalize().multiplyScalar(orbitSpeed);
+      want.addScaledVector(a, ((dist - orbitDist) / Math.max(dist, 1)) * 0.75);
+      face.copy(open && dist < 240 ? a : want);
+      if (e.timer <= 0 && tokens > 0 && !p.dead) { e.state = 'approach'; e.timer = 6.5; tokens--; w.randomDir(e.goal); }
       break;
     case 'approach':
-      want.copy(p.pos).addScaledVector(p.vel, 0.4).addScaledVector(e.goal, 13).sub(e.pos).normalize().multiplyScalar(cfg.speed * 1.15);
+      // Clean readable attack run toward a point offset from you.
+      want.copy(p.pos).addScaledVector(p.vel, 0.35).addScaledVector(e.goal, open ? 22 : 13).sub(e.pos).normalize().multiplyScalar(cfg.speed * (open ? 0.98 : 1.15));
       face.copy(want);
-      if (dist < cfg.fireRange && !p.dead) {
+      if (dist < fireAt && !p.dead) {
         e.state = 'windup';
-        e.timer = cfg.windup * (1 - 0.3 * w.threat);
+        e.timer = (open ? 0.58 : cfg.windup) * (1 - 0.25 * w.threat);
         e.bursts = w.threat > 0.45 ? 2 : 1;
         const gun = hasPart(e, 'flak');
         if (gun) w.emit({ t: 'telegraph', pos: gun.world.clone(), kind: 'flak' });
-      } else if (e.timer <= 0) { e.state = 'circle'; e.timer = 1; }
+      } else if (e.timer <= 0) { e.state = 'circle'; e.timer = 1.2; }
       break;
     case 'windup':
-      want.copy(a).normalize().multiplyScalar(cfg.speed * 0.45);
+      // Commits to its firing run: golden counter-fire and module-cracking window!
+      want.copy(a).normalize().multiplyScalar(cfg.speed * 0.36);
       face.copy(a);
       if (e.timer <= 0) {
         const gun = hasPart(e, 'flak');
         if (gun && !p.dead) {
-          // Early raiders lead badly; later ones hit anyone flying in a straight line. Changing direction always works.
           b.copy(p.pos).addScaledVector(p.vel, (dist / (cfg.pelletSpeed * (1 + 0.45 * w.threat))) * (0.55 + 0.4 * w.threat)).sub(gun.world).normalize();
           fireFlak(w, gun.world, b, e.vel, e.id);
         }
-        if (--e.bursts > 0) { e.timer = 0.32; break; }
+        if (--e.bursts > 0) { e.timer = 0.36; break; }
         e.state = 'break';
-        e.timer = w.rng.range(1.3, 2.2) * (1 - 0.4 * w.threat);
-        w.randomDir(e.goal).addScaledVector(a, 0.5 / dist).normalize();
+        // Wide banking overshoot that exposes its silhouette cleanly before looping back.
+        e.timer = w.rng.range(open ? 2.1 : 1.3, open ? 3.1 : 2.2) * (1 - 0.3 * w.threat);
+        w.randomDir(e.goal).addScaledVector(a, (open ? -0.45 : 0.5) / Math.max(dist, 1)).normalize();
       }
       break;
     default:
-      want.copy(e.goal).multiplyScalar(cfg.speed * 1.2);
-      if (dist > 190) want.addScaledVector(a, 0.4);
+      want.copy(e.goal).multiplyScalar(cfg.speed * (open ? 0.96 : 1.2));
+      if (dist > (open ? 260 : 190)) want.addScaledVector(a, 0.35);
       face.copy(want);
-      if (e.timer <= 0) { e.state = 'circle'; e.timer = w.rng.range(0.4, 2.2); w.randomDir(e.goal); }
+      if (e.timer <= 0) { e.state = 'circle'; e.timer = w.rng.range(0.6, 2.2); w.randomDir(e.goal); }
   }
-  // Jink: a slow weave that makes them feel alive without making them hard to hit.
-  want.y += Math.sin(e.age * 2.3 + e.id) * 9 * Math.min(1, dt * 1e3);
+  // Gentle weave: feels alive without ruining precision shots at its gun module.
+  want.y += Math.sin(e.age * 1.9 + e.id) * (open ? 3.5 : 9) * Math.min(1, dt * 1e3);
   return tokens;
 }
 
@@ -316,15 +319,15 @@ function snipe(w: World, e: Enemy, gun: Module, dt: number, power: number, follo
 }
 const take = (w: World, e: Enemy, gun: Module) => { e.railAim = 1e-3; e.railDir.subVectors(w.player.pos, gun.world).normalize(); w.emit({ t: 'telegraph', pos: gun.world.clone(), kind: 'rail' }); };
 
-/** Lancer: finds a perch a kilometre off, shoots once, and is somewhere else by the time you look. Close in on it and it runs. */
+/** Lancer: finds a perch, shoots once, and repositions. Slower than your full burn so chasing it down actually works. */
 function lancer(w: World, e: Enemy, dist: number, dt: number) {
   const p = w.player, gun = hasPart(e, 'rail');
   e.railCd -= dt;
-  want.copy(a).divideScalar(dist || 1).multiplyScalar(Math.max(-1, Math.min(1, (dist - 320) / 60)) * 62);
-  want.addScaledVector(b.crossVectors(a, e.goal).normalize(), e.railAim > 0 ? 6 : 26);
+  want.copy(a).divideScalar(dist || 1).multiplyScalar(Math.max(-1, Math.min(1, (dist - 285) / 60)) * 56);
+  want.addScaledVector(b.crossVectors(a, e.goal).normalize(), e.railAim > 0 ? 5 : 20);
   face.copy(e.railAim > 0 || dist < 480 ? a : want);
   if (e.state === 'break') {
-    want.copy(e.goal).multiplyScalar(82); face.copy(want);
+    want.copy(e.goal).multiplyScalar(68); face.copy(want);
     if (e.timer <= 0) { e.state = 'circle'; w.randomDir(e.goal); }
     return;
   }
@@ -332,7 +335,7 @@ function lancer(w: World, e: Enemy, dist: number, dt: number) {
   if (!gun) return;
   if (e.railAim > 0) {
     if (snipe(w, e, gun, dt, 0.7, 8)) { e.railCd = w.rng.range(4.2, 6.5) * (1 - 0.3 * w.threat); slip(); }
-  } else if (dist < 150) slip();
+  } else if (dist < 140) slip();
   else if (e.railCd <= 0 && dist < 560 && !p.dead) { if (w.blocked(gun.world, p.pos)) { if (e.railCd < -2.5) slip(); } else take(w, e, gun); }
 }
 
@@ -341,14 +344,14 @@ function sapper(w: World, e: Enemy, dist: number, dt: number) {
   const p = w.player, rack = hasPart(e, 'mine'), speed = p.vel.length();
   e.mineCd -= dt;
   if (e.state === 'break') {
-    want.copy(e.goal).multiplyScalar(74); face.copy(want);
+    want.copy(e.goal).multiplyScalar(64); face.copy(want);
     if (e.timer <= 0) { e.state = 'approach'; w.randomDir(e.goal); }
     return;
   }
   // The point it wants is on your path, a couple of seconds ahead, off to one side.
   b.copy(speed > 12 ? p.vel : w.fwd).normalize().multiplyScalar(140 + speed * 0.7).add(p.pos).addScaledVector(e.goal, 45).sub(e.pos);
   const off = b.length();
-  want.copy(b).divideScalar(off || 1).multiplyScalar(Math.min(78, 30 + off)).addScaledVector(p.vel, 0.45);
+  want.copy(b).divideScalar(off || 1).multiplyScalar(Math.min(66, 28 + off)).addScaledVector(p.vel, 0.4);
   if (dist < 60) want.addScaledVector(a, -0.8);
   face.copy(want);
   if (rack && e.mineCd <= 0 && off < 85 && !p.dead && w.mines.length < 7) {

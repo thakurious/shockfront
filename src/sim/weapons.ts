@@ -125,14 +125,15 @@ export function updateWeapons(w: World, input: Input, dt: number) {
   }
 }
 
-/** The gun you always have. It fires by itself when something is under the crosshair and you're not using a stolen weapon. */
+/** The gun you always have. Fires on trigger press, or automatically under the crosshair when `autoFire` is enabled. */
 export function firePulse(w: World, input: Input, dt: number) {
   const p = w.player;
   p.pulseCd -= dt;
   const manual = input.fire.some((f, i) => f && !p.slots[i]);
+  const auto = w.autoFire && !!w.assist;
   // Hold fire while tearing a part off, or the gun would destroy the ship you're robbing.
   const robbing = w.tether.module !== null;
-  if (p.pulseCd > 0 || p.quiet > 0 || robbing || !(w.assist || manual)) return;
+  if (p.pulseCd > 0 || p.quiet > 0 || robbing || !(auto || manual)) return;
   p.pulseCd = 1 / T.pulse.rate;
   const side = Math.floor(w.time * T.pulse.rate) % 2 ? 1.1 : -1.1;
   const from = muzzlePos(w, side);

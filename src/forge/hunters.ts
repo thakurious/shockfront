@@ -10,10 +10,15 @@ export interface Foe { type: EnemyType; look: number; capital: Capital | null; m
 const paint = (c: [number, number, number], metal = 0.25, rough = 0.6, layer = 6): Paint => ({ c, metal, rough, layer });
 const lamp = (r: number, g: number, b: number): Paint => ({ c: [r, g, b], metal: 0, rough: 0.5, layer: 3, glow: 1 });
 const FRAME = paint([0.04, 0.038, 0.037], 0.6, 0.62, 1), STEEL = paint([0.13, 0.127, 0.12], 0.85, 0.42, 1), SOOT = paint([0.03, 0.028, 0.027], 0.7, 0.55, 0), GLASS = paint([0.02, 0.008, 0.007], 0.2, 0.08, 3);
-const RED = lamp(1, 0.035, 0.012), EMBER = lamp(0.5, 0.13, 0.02), COLD = lamp(0.09, 0.2, 0.36);
-/** Oxide, soot, bare plate: nothing on these ships was painted twice, and never by the same people. */
-const COATS: [number, number, number][] = [[0.21, 0.088, 0.061], [0.131, 0.126, 0.123], [0.175, 0.154, 0.126], [0.096, 0.105, 0.116], [0.263, 0.131, 0.07], [0.149, 0.07, 0.063]];
-const SCRAPS: [number, number, number][] = [[0.28, 0.266, 0.231], [0.238, 0.07, 0.042], [0.224, 0.168, 0.077], [0.126, 0.14, 0.119], [0.07, 0.067, 0.064]];
+const RED = lamp(1, 0.05, 0.02), EMBER = lamp(0.75, 0.22, 0.04), COLD = lamp(0.12, 0.42, 0.65), VIOLET = lamp(0.42, 0.24, 0.85);
+/** Grounded industrial liveries by role: weathered oxide, cold gunmetal, muted ochre, pale ceramic — readable without neon. */
+const ROLE_COATS: Record<'raider' | 'lancer' | 'sapper' | 'warden', { coats: [number, number, number][]; accents: [number, number, number][] }> = {
+  raider: { coats: [[0.24, 0.095, 0.072], [0.19, 0.105, 0.082], [0.15, 0.148, 0.144]], accents: [[0.30, 0.285, 0.255], [0.28, 0.14, 0.07], [0.24, 0.09, 0.06]] },
+  lancer: { coats: [[0.11, 0.135, 0.175], [0.13, 0.148, 0.185], [0.14, 0.145, 0.165]], accents: [[0.24, 0.23, 0.29], [0.24, 0.26, 0.28], [0.16, 0.19, 0.23]] },
+  sapper: { coats: [[0.22, 0.175, 0.095], [0.18, 0.15, 0.095], [0.13, 0.128, 0.122]], accents: [[0.27, 0.21, 0.09], [0.14, 0.18, 0.16], [0.26, 0.25, 0.22]] },
+  warden: { coats: [[0.22, 0.24, 0.25], [0.18, 0.21, 0.22], [0.23, 0.235, 0.22]], accents: [[0.14, 0.22, 0.26], [0.27, 0.28, 0.28], [0.16, 0.19, 0.22]] },
+};
+const SCRAPS: [number, number, number][] = [[0.34, 0.32, 0.28], [0.30, 0.10, 0.06], [0.30, 0.22, 0.08], [0.14, 0.22, 0.26], [0.10, 0.10, 0.11]];
 
 /** Corners of a hull going round: eight of them, chamfered by `cut` at the top and `low` below. */
 const ring = (z: number, w: number, h: number, y = 0, cut = 0.45, low = 0.4, x = 0) => [vec(x - w * (1 - cut), y + h, z), vec(x + w * (1 - cut), y + h, z), vec(x + w, y + h * (1 - cut), z), vec(x + w, y - h * (1 - low), z), vec(x + w * (1 - low), y - h, z), vec(x - w * (1 - low), y - h, z), vec(x - w, y - h * (1 - low), z), vec(x - w, y + h * (1 - cut), z)];
@@ -21,10 +26,10 @@ const ring = (z: number, w: number, h: number, y = 0, cut = 0.45, low = 0.4, x =
 /** What every one of them is put together from. */
 class Hunter extends Forge {
   readonly skin: Cladding;
-  constructor(seed: number, size: number) {
+  constructor(seed: number, size: number, role: 'raider' | 'lancer' | 'sapper' | 'warden') {
     super(seed);
-    const r = this.r, coat = COATS[r.int(COATS.length)], layers = [6, 6, 2, 0, 5];
-    this.skin = { size, lift: size * 0.045, gap: size * 0.032, bevel: size * 0.028, paint: paint(coat, 0.3, 0.58, layers[r.int(5)]), under: FRAME, accent: paint(SCRAPS[r.int(5)], 0.2, 0.62, layers[r.int(5)]), accents: r.range(0.08, 0.3), vents: 0.08, hatches: 0.3, bays: 0.07 };
+    const r = this.r, pal = ROLE_COATS[role], coat = pal.coats[r.int(pal.coats.length)], acc = pal.accents[r.int(pal.accents.length)], layers = [6, 6, 2, 0, 5];
+    this.skin = { size, lift: size * 0.045, gap: size * 0.032, bevel: size * 0.028, paint: paint(coat, 0.32, 0.54, layers[r.int(5)]), under: FRAME, accent: paint(acc, 0.24, 0.58, layers[r.int(5)]), accents: r.range(0.16, 0.34), vents: 0.08, hatches: 0.3, bays: 0.07 };
   }
   hull(rings: Vector3[][], more: Partial<Cladding> = {}) {
     this.loft(rings, () => ({ ...this.skin, ...more }));
@@ -95,7 +100,7 @@ function lancer(f: Hunter, r: Rng) {
   const y = r.range(0.1, 0.5), back = r.range(5.4, 6.4), coils = 4 + r.int(4);
   f.truss(vec(0, y - 0.35, -4), vec(0, y - 0.35, back - 0.6), 1.05, STEEL, { bar: 0.075 });
   f.tube(vec(0, y - 0.35, -4.4), vec(0, y - 0.35, back - 1), 0.24, 0.3, 12, SOOT);
-  for (let i = 0; i < coils; i++) { const z = -3.2 + i * (5.6 / coils), a = r.range(0.72, 0.86); f.tube(vec(0, y - 0.35, z), vec(0, y - 0.35, z + 0.34), a, a, 14, i & 1 ? f.skin.accent! : f.skin.paint); f.tube(vec(0, y - 0.35, z + 0.1), vec(0, y - 0.35, z + 0.24), a * 1.06, a * 1.06, 14, SOOT); if (r.next() < 0.6) f.light(vec(0, y - 0.35 + a * 1.05, z + 0.17), 0.12); }
+  for (let i = 0; i < coils; i++) { const z = -3.2 + i * (5.6 / coils), a = r.range(0.72, 0.86); f.tube(vec(0, y - 0.35, z), vec(0, y - 0.35, z + 0.34), a, a, 14, i & 1 ? f.skin.accent! : f.skin.paint); f.tube(vec(0, y - 0.35, z + 0.1), vec(0, y - 0.35, z + 0.24), a * 1.06, a * 1.06, 14, SOOT); if (r.next() < 0.75) f.light(vec(0, y - 0.35 + a * 1.05, z + 0.17), 0.14, VIOLET); }
   f.cradle(vec(0, y - 0.35, -3.4), vec(0, -0.5, -5), 0.95, 0.16);
   // The body sits astern, slung to one side or over the top.
   const side = [-1, 0, 1][r.int(3)] * 0.9, up = side ? 0.5 : 1.15;
@@ -169,7 +174,8 @@ export function hunter(o: Foe) {
     const r = new Forge(o.look).r, c = o.capital, length = c?.length ?? 36, cls = c?.cls ?? (['warship', 'hauler', 'freighter', 'tanker'] as const)[r.int(4)], f = vessel({ seed: o.look % 1e6, cls, length, girth: c?.girth ?? r.range(0.185, 0.21), from: 0, to: 1, wreck: 0, hostile: true, mounts: o.mounts });
     return { cast: f.cast, marks: f.marks.map((x) => x * length / 1000), scale: length / 1000 };
   }
-  const f = new Hunter(o.look, { raider: 0.9, lancer: 0.85, sapper: 1, warden: 1.5 }[o.type]);
-  ({ raider, lancer, sapper, warden })[o.type](f, f.r);
+  const role = o.type as 'raider' | 'lancer' | 'sapper' | 'warden';
+  const f = new Hunter(o.look, { raider: 0.9, lancer: 0.85, sapper: 1, warden: 1.5 }[role], role);
+  ({ raider, lancer, sapper, warden })[role](f, f.r);
   return { cast: f.done(), marks: f.marks, scale: 1 };
 }

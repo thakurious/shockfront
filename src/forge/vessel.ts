@@ -55,8 +55,8 @@ export function vessel(s: HullSpec): { cast: Cast; marks: number[] } {
     return Math.max(0, Math.min(1, h + (rough(p.clone().multiplyScalar(2.3)) - 0.78) * 0.5));
   };
   const hole = dead ? holeAt : undefined, here = (p: Vector3) => !hole || hole(p) < 0.62;
-  const plates = s.mounts ? Math.min(62, 34 + unit) : Math.max(26, Math.min(92, 30 * unit)), skin: Cladding = { size: plates, lift: plates * 0.055, gap: plates * 0.045, bevel: plates * 0.035, paint: coat, under: FRAME, accent: trim, accents: whole.range(0.05, 0.22), vents: 0.05, hatches: 0.3, bays: 0.03, windows: dead ? 0.012 : 0.05, lamp: WINDOW, hole };
-  const works: Cladding = { ...skin, size: plates * 0.7, vents: 0.18, bays: 0.3, windows: dead ? 0.04 : 0.45 };
+  const plates = s.mounts ? Math.min(48, 22 + unit * 0.7) : Math.max(22, Math.min(78, 24 * unit)), skin: Cladding = { size: plates, lift: plates * 0.055, gap: plates * 0.045, bevel: plates * 0.035, paint: coat, under: FRAME, accent: trim, accents: whole.range(0.08, 0.25), vents: 0.06, hatches: 0.3, bays: 0.03, windows: dead ? 0.008 : 0.035, lamp: WINDOW, hole };
+  const works: Cladding = { ...skin, size: plates * 0.56, vents: 0.18, bays: 0.28, windows: dead ? 0.025 : 0.24 };
 
   const ring = (z: number, w: number, h: number, y = 0) => { const a = w * (1 - cutTop), b = w * (1 - cutLow), t = h * (1 - cutTop * 0.9), l = h * (1 - cutLow * 0.8); return [vec(-a, y + h, z), vec(a, y + h, z), vec(w, y + t * 0.55, z), vec(w, y - l * 0.45, z), vec(b, y - h, z), vec(-b, y - h, z), vec(-w, y - l * 0.45, z), vec(-w, y + t * 0.55, z)]; };
   /** An armoured length of hull, with its bones inside wherever the skin is gone. */

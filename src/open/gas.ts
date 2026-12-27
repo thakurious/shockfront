@@ -103,7 +103,8 @@ fn marchGas(uv: vec2f, depthTex: texture_depth_2d, n: texture_3d<f32>, s: sample
   let len = length(v); let d = v / len;
   let near = fwd.w; let far = 4.0e6;
   let hit = near * far / (z * (far - near) + near) * len;
-  let tmax = min(hit, 1.0e6);
+  // Extend raymarch depth cap to 2.5e6 (2,500 km) so distant planets up to 1,900 km are NEVER sliced in half!
+  let tmax = min(hit, 2.5e6);
   let sky = z < 2.0e-7;
 
   let D = away.w; let gap = o1.w; let R = D - gap;
@@ -122,7 +123,7 @@ fn marchGas(uv: vec2f, depthTex: texture_depth_2d, n: texture_3d<f32>, s: sample
     let f = r - R - 0.85 * (thick + arms * side + burst(e / r, R, p0, p1, p2, h0, h1, h2).x);
     if (f < 30.0 + tf * 0.004) { break; }
     tf += f * 0.62;
-    if (tf > 1.0e6 || k == 71) { tf = 1.0e9; break; }
+    if (tf > 2.5e6 || k == 71) { tf = 1.0e9; break; }
   }
   let tstart = tf;
 
@@ -135,12 +136,12 @@ fn marchGas(uv: vec2f, depthTex: texture_depth_2d, n: texture_3d<f32>, s: sample
     let base = thick + 2400.0 * within + arms * length(q0 - away.xyz * dot(q0, away.xyz));
     let th = base + burst(normalize(q0 - c), R, p0, p1, p2, h0, h1, h2).x * 0.7;
     let graze = clamp(abs(dot(d, normalize(q0 - c))), 0.22, 1.0);
-    let ds = th * 2.3 / 15.0 / graze; var last = 0.0;
+    let ds = th * 2.3 / 24.0 / graze; var last = 0.0;
     // The pattern is pinned to the point of the front nearest you and grows out of it.
     let pin = away.xyz * gap;
-    for (var k = 0; k < 15; k++) {
+    for (var k = 0; k < 24; k++) {
       let t = tstart + (f32(k) + ign) * ds;
-      if (t > tmax || FT < 0.02) { break; }
+      if (t > tmax || FT < 0.015) { break; }
       let p = d * t; let e = p - c; let rs = length(e);
       let b = burst(e / rs, R, p0, p1, p2, h0, h1, h2);
       let x = min((R + (base + b.x) * 0.85 - rs) / (th * 1.7), 0.8 + smoothstep(-200.0, 600.0, gap)); last = x;
@@ -151,30 +152,32 @@ fn marchGas(uv: vec2f, depthTex: texture_depth_2d, n: texture_3d<f32>, s: sample
       var a2 = vec4f(0.46, 0.5, 0.0, 0.45); if (ws.y > 0.05) { a2 = textureSampleLevel(n, s, r1.xyz + q / scales.y, 0.0); }
       var a3 = vec4f(0.46, 0.5, 0.0, 0.45); if (ws.z > 0.05) { a3 = textureSampleLevel(n, s, r2.xyz + q / scales.z, 0.0); }
       var a4 = vec4f(0.46, 0.5, 0.0, 0.45); if (ws.w > 0.05) { a4 = textureSampleLevel(n, s, r3.xyz + q / scales.w, 0.0); }
-      var body = (dot(vec4f(a1.r, a2.r, a3.r, a4.r), ws) - 0.46) * 1.7 + 0.5;
+      var body = (dot(vec4f(a1.r, a2.r, a3.r, a4.r), ws) - 0.46) * 1.85 + 0.5;
       let ridge = vec4f(a1.b, a2.b, a3.b, a4.b) * (0.4 + 0.6 * min(vec4f(1.0), ws * 2.6));
       var fil = max(max(ridge.x, ridge.y), max(ridge.z, ridge.w));
       let pits = dot(vec4f(a1.a, a2.a, a3.a, a4.a), ws);
-      if (t < 5000.0) { let a5 = textureSampleLevel(n, s, o4.xyz + p / 283.333, 0.0); let k5 = smoothstep(5000.0, 700.0, t); body += (a5.g - 0.5) * 0.34 * k5; fil = mix(fil, fil * 0.62 + a5.b * 0.38, k5); }
-      let rho = smoothstep(0.0, 0.34, x + body - 0.72);
+      if (t < 7500.0) { let a5 = textureSampleLevel(n, s, o4.xyz + p / 283.333, 0.0); let k5 = smoothstep(7500.0, 700.0, t); body += (a5.g - 0.5) * 0.38 * k5; fil = mix(fil, fil * 0.55 + a5.b * 0.45, k5); }
+      let rho = smoothstep(0.0, 0.30, x + body - 0.70);
       if (rho > 0.0) {
-        let hot = clamp(x * 0.95 + (body - 0.5) * 0.95 + core * 0.35 * (1.0 - within) + b.y * 0.32, 0.0, 1.4);
-        let vein = pow(clamp(fil * 1.03, 0.0, 1.0), 15.0);
-        let col = mix(vec3f(0.3, 0.04, 0.01), mix(vec3f(1.9, 0.5, 0.12), vec3f(3.3, 2.3, 1.45), smoothstep(0.55, 1.2, hot)), smoothstep(0.14, 0.72, hot));
-        // Soot: cold gas in front of hot, which is what gives the fire its shape.
-        let dark = smoothstep(0.46, 0.74, pits + (body - 0.5) * 0.3) * (1.0 - smoothstep(0.4, 1.0, x + b.y));
-        var em = col * (hot * hot * 0.15 + vein * 6.0 * (0.12 + hot)) * (1.0 - dark * 0.96) * (0.36 + 0.4 * core * (1.0 - within) + b.y * 0.75);
-        em += vec3f(0.014, 0.01, 0.009);
-        // Lightning lights the gas round it from inside, and runs along the filaments.
+        let hot = clamp(x * 0.92 + (body - 0.5) * 0.98 + core * 0.42 * (1.0 - within) + b.y * 0.35, 0.0, 1.4);
+        // Clean incandescent plasma veins — unified white-gold -> warm amber -> deep ember, ZERO blue/purple speckle!
+        let vein = pow(clamp(fil * 1.04, 0.0, 1.0), 14.0);
+        let col = mix(vec3f(0.26, 0.055, 0.018), mix(vec3f(1.65, 0.62, 0.18), vec3f(3.4, 2.75, 1.95), smoothstep(0.45, 1.12, hot)), smoothstep(0.14, 0.68, hot));
+        // Heavy dark volumetric dust/soot pillars silhouetted in front of the blinding nuclear core (like 04-front.jpg).
+        let dark = smoothstep(0.42, 0.72, pits + (body - 0.5) * 0.32) * (1.0 - smoothstep(0.42, 1.02, x + b.y));
+        var em = col * (hot * hot * 0.16 + vein * 5.2 * (0.12 + hot)) * (1.0 - dark * 0.975) * (0.38 + 0.52 * core * (1.0 - within) + b.y * 0.72);
+        // Warm atmospheric rim scatter inside dark foreground clouds so they read as colossal billowing smoke, not flat holes.
+        em += vec3f(0.016, 0.012, 0.010) * dark;
+        // Pale white-gold electrical discharges flickering along dense filaments.
         let bolt = strike(p, b0, wide.x) + strike(p, b1, wide.y) + strike(p, b2, wide.z);
-        em += vec3f(0.62, 0.86, 1.5) * bolt * (0.12 + vein * 9.0 + (1.0 - dark) * hot * 0.4);
-        let a = 1.0 - exp(-rho * (3.6 - 1.6 * within + dark * 5.0) * ds / th * 1.5);
+        em += vec3f(1.25, 1.08, 0.92) * bolt * (0.12 + vein * 9.0 + (1.0 - dark) * hot * 0.35);
+        let a = 1.0 - exp(-rho * (3.8 - 1.4 * within + dark * 5.8) * ds / th * 1.5);
         F += FT * a * em; at += FT * a * t; seen += FT * a; FT *= 1.0 - a;
       }
     }
     if (tmax > tstart + th * 2.3 / graze) {
-      // Whatever is behind all that is the explosion itself.
-      F += FT * mix(vec3f(0.5, 0.15, 0.04), vec3f(2.0, 1.35, 0.85), core) * smoothstep(0.5, 1.0, last); at += FT * (tstart + th); seen += FT; FT *= 1.0 - smoothstep(0.5, 1.0, last);
+      // Blinding white-gold heart of the dying star behind the cloud wall.
+      F += FT * mix(vec3f(0.48, 0.16, 0.05), vec3f(2.6, 2.1, 1.45), core) * smoothstep(0.48, 1.0, last); at += FT * (tstart + th); seen += FT; FT *= 1.0 - smoothstep(0.48, 1.0, last);
     }
     tfront = at / max(seen, 1.0e-4);
   }
@@ -190,9 +193,10 @@ fn marchGas(uv: vec2f, depthTex: texture_depth_2d, n: texture_3d<f32>, s: sample
     let p = d * t; let edge = clamp(1.0 / (0.05 + abs(dot(d, normalize(p - c)))), 1.0, 9.0);
     let tex = textureSampleLevel(n, s, r1.xyz + p / 61000.0, 0.0); let fine = textureSampleLevel(n, s, r2.xyz + p / 13000.0, 0.0);
     let close = smoothstep(24000.0, 5000.0, t); let tiny = textureSampleLevel(n, s, r3.xyz + p / 2900.0, 0.0);
-    let thread = pow(clamp(mix(tex.b * 0.55 + fine.b * 0.47, fine.b * 0.42 + tiny.b * 0.6, close), 0.0, 1.0), 7.0);
-    let calm = mix(thread, 0.16, smoothstep(3.0, 7.0, edge));
-    ts[w] = t; sheet[w] = mix(vec3f(0.62, 0.72, 0.95), vec3f(1.5, 0.8, 0.42), calm) * (0.006 + 0.13 * calm) * edge * (0.07 + 0.93 * smoothstep(1.3, 5.0, edge)) * misc.w * smoothstep(0.0, 900.0, t) * smoothstep(300.0, 9000.0, r);
+    let thread = pow(clamp(mix(tex.b * 0.55 + fine.b * 0.47, fine.b * 0.42 + tiny.b * 0.6, close), 0.0, 1.0), 8.0);
+    let calm = mix(thread, 0.14, smoothstep(3.5, 7.5, edge));
+    // Whisper-thin, clean pale-gold shock arc — never smears noise across the screen.
+    ts[w] = t; sheet[w] = mix(vec3f(0.75, 0.78, 0.84), vec3f(1.4, 0.95, 0.58), calm) * (0.004 + 0.08 * calm) * edge * (0.05 + 0.95 * smoothstep(1.8, 5.5, edge)) * misc.w * smoothstep(0.0, 1400.0, t) * smoothstep(400.0, 12000.0, r);
   }
 
   // ---- Banks of gas ----
@@ -284,32 +288,31 @@ fn strike(p: vec3f, b: vec4f, w: f32) -> f32 {
   if (b.w <= 0.0) { return 0.0; }
   let o = (p - b.xyz) / w; return b.w * exp(-dot(o, o));
 }
-/** Colour of thin gas: slate blue, going violet in places and umber on the side of the dead star. */
+/** Quiet, restrained atmospheric mist (like 01-slate.jpg): cool charcoal-slate with gentle warm starlight fade. */
 fn veilTint(d: vec3f, k: f32, mu: f32, sun: vec3f) -> vec3f {
-  let cool = mix(vec3f(0.0165, 0.0235, 0.032), vec3f(0.0255, 0.0245, 0.0285), smoothstep(0.4, 0.8, k));
-  return cool + sun * vec3f(0.024, 0.018, 0.014) * smoothstep(-0.35, 1.0, mu);
+  let cool = mix(vec3f(0.009, 0.0115, 0.0145), vec3f(0.013, 0.013, 0.0145), smoothstep(0.35, 0.8, k));
+  let warm = sun * vec3f(0.018, 0.0135, 0.010) * pow(smoothstep(-0.3, 1.0, mu), 1.8);
+  return cool + warm;
 }
-/** The sky at infinity. Never empty: broad veils of dim gas drawn out along the galaxy, dark dust across them, stars behind. */
+/** Calm, atmospheric deep space: broad smooth slate-charcoal veils, quiet negative space so silhouettes and worlds command the frame. */
 fn deep(d: vec3f, mu: f32, sun: vec3f, n: texture_3d<f32>, s: sampler) -> vec3f {
   let pole = vec3f(0.36, 0.86, -0.36); let b = dot(d, pole);
-  let low = textureSampleLevel(n, s, d * 0.11 + 0.07, 0.0);
-  // Drawn out along the band, and bent, so nothing repeats as a round puff.
-  let q = d + pole * b * 0.45 + (low.xyz - 0.5) * 0.4;
-  let a = textureSampleLevel(n, s, q * 0.21 + 0.17, 0.0); let f = textureSampleLevel(n, s, q * 0.63 + 0.61, 0.0); let g = textureSampleLevel(n, s, q * 1.9 + 0.29, 0.0);
-  let tiny = textureSampleLevel(n, s, d * 8.7 + 0.43, 0.0);
-  let soft = a.g * 0.5 + f.g * 0.32 + g.g * 0.18;
-  let lit = smoothstep(0.34, 0.68, soft); let web = clamp(a.b * 0.3 + f.b * 0.45 + g.b * 0.3, 0.0, 1.0);
-  let bend = b + (a.g - 0.5) * 0.3; let band = exp(-bend * bend * 9.0);
-  // Dust: ragged lanes along the band and a few loose ones, seen as dark shapes against the glow.
-  let lane = abs(bend + (f.g - 0.5) * 0.26 + (g.g - 0.5) * 0.08);
-  let dust = max(1.0 - smoothstep(0.03, 0.17, lane), smoothstep(0.5, 0.72, f.r * 0.6 + g.r * 0.4) * 0.8);
-  var col = veilTint(d, low.b, mu, sun) * (0.3 + 1.35 * lit + 1.3 * lit * web * web * web + 0.7 * band * (0.3 + 0.8 * f.g));
-  // The glow of stars too faint to see one by one.
-  col += mix(vec3f(0.55, 0.66, 0.95), vec3f(1.0, 0.86, 0.74), band) * band * 0.012 * (0.3 + 1.4 * tiny.g * tiny.g);
-  // Two far nebulae: a cold one and a warm one, dim enough to belong to the same sky.
-  let n1 = pow(max(0.0, dot(d, normalize(vec3f(0.55, 0.18, -0.8)))), 7.0); let n2 = pow(max(0.0, dot(d, normalize(vec3f(-0.75, -0.35, -0.55)))), 6.0);
-  col += (vec3f(0.006, 0.021, 0.029) * n1 + vec3f(0.026, 0.0125, 0.011) * n2) * (0.25 + 1.5 * web * web * web) * (0.3 + 0.9 * lit);
-  return col * mix(vec3f(1.0), vec3f(0.2, 0.18, 0.18), dust) + vec3f(0.0022, 0.0031, 0.0042);
+  let low = textureSampleLevel(n, s, d * 0.09 + 0.07, 0.0);
+  let q = d + pole * b * 0.42 + (low.xyz - 0.5) * 0.34;
+  let a = textureSampleLevel(n, s, q * 0.16 + 0.17, 0.0); let f = textureSampleLevel(n, s, q * 0.46 + 0.61, 0.0); let g = textureSampleLevel(n, s, q * 1.4 + 0.29, 0.0);
+  let soft = a.g * 0.58 + f.g * 0.30 + g.g * 0.12;
+  let lit = smoothstep(0.36, 0.78, soft);
+  let bend = b + (a.g - 0.5) * 0.28; let band = exp(-bend * bend * 8.5);
+  // Subtle dark cosmic dust lanes — calm and smooth, never noisy or blotchy.
+  let lane = abs(bend + (f.g - 0.5) * 0.22);
+  let dust = max(1.0 - smoothstep(0.03, 0.18, lane), smoothstep(0.54, 0.78, f.r) * 0.65);
+  var col = veilTint(d, low.b, mu, sun) * (0.26 + 0.92 * lit + 0.55 * band * (0.4 + 0.6 * f.g));
+  // Faint galactic dust haze.
+  col += vec3f(0.68, 0.74, 0.82) * band * 0.0065 * (0.45 + 0.55 * a.g);
+  // Warm atmospheric scatter on the supernova side of the sky.
+  let halo = pow(max(0.0, mu), 3.4);
+  col += sun * vec3f(0.028, 0.017, 0.010) * halo * (0.55 + 0.45 * lit);
+  return col * mix(vec3f(1.0), vec3f(0.24, 0.25, 0.28), dust) + vec3f(0.0020, 0.0025, 0.0032);
 }`);
 
 /** Blend with the last frame where it still agrees with this one: hides the grain of so few steps. */
@@ -334,17 +337,17 @@ fn settleGas(uv: vec2f, now: texture_2d<f32>, old: texture_2d<f32>, depthTex: te
   let q = was * vec4f(d * moved.w + moved.xyz, 1.0);
   let w = q.xy / q.w * vec2f(0.5, -0.5) + 0.5;
   if (q.w <= 0.0 || any(w < vec2f(0.0)) || any(w > vec2f(1.0))) {
-    // Just came into view, so there's nothing to blend with: average a wider patch, or the grain shows along the edge you turn towards.
+    // Newly revealed edge: crisp 3x3 depth-aware blend instead of wide blurry 7x7 box.
     var far = vec4f(0.0); var n = 0.0;
-    for (var x = -3; x <= 3; x++) { for (var y = -3; y <= 3; y++) {
+    for (var x = -1; x <= 1; x++) { for (var y = -1; y <= 1; y++) {
       let at = clamp(px + vec2i(x, y), vec2i(0), dim - 1);
       if (abs(log2(textureLoad(depthTex, vec2i((vec2f(at) + 0.5) * k), 0) + 1.0e-7) - z) > 1.6) { continue; }
-      let g = exp(-0.16 * f32(x * x + y * y)); far += textureLoad(now, at, 0) * g; n += g;
+      let g = exp(-0.45 * f32(x * x + y * y)); far += textureLoad(now, at, 0) * g; n += g;
     } }
     return far / n;
   }
   let h = clamp(textureSampleLevel(old, s, w, 0.0), lo, hi);
-  return mix(mix(c, mean, 0.55), h, 0.92);
+  return mix(mix(c, mean, 0.08), h, 0.78);
 }`);
 
 /** Back to full size, taking each pixel only from low-resolution neighbours at about its own distance. */
@@ -423,8 +426,8 @@ export class Gas {
   private readonly axis = new THREE.Vector3();
   private frame = 0;
   readonly fury = new Fury();
-  /** Rays per screen pixel, each way. */
-  scale = 0.42;
+  /** Rays per screen pixel, each way — high enough for crisp supernova filaments and clean silhouettes. */
+  scale = 0.72;
 
   private target() { return new THREE.RenderTarget(4, 4, { type: THREE.HalfFloatType, depthBuffer: false }); }
 
@@ -540,12 +543,12 @@ export class Gas {
 const DUSTY: Record<SiteKind, number> = { canyon: 1 / 6800, belt: 1 / 15000, wreck: 1 / 20000, graveyard: 1 / 17000, station: 1 / 22000 };
 /** Each kind of region: what colour its gas is, and how much more of it there is than out in the open. */
 const LOOKS: Record<RegionKind, { gas: [number, number, number]; more: number; veil?: number; air: [number, number, number] }> = {
-  slate: { gas: [1, 1, 1], more: 0, air: [1, 1, 1] },
-  dust: { gas: [2.7, 2.05, 1.5], more: 0.13, veil: 3.4, air: [1.5, 1.08, 0.74] },
-  ice: { gas: [0.78, 1.12, 1.3], more: 0.05, air: [0.82, 1.2, 1.32] },
-  yard: { gas: [1.02, 0.98, 0.9], more: 0.05, veil: 1.8, air: [1.18, 1.1, 0.98] },
-  canyon: { gas: [1.22, 1.0, 0.8], more: 0.05, veil: 2, air: [1.25, 1.04, 0.86] },
-  rings: { gas: [1.08, 0.95, 1.1], more: -0.08, air: [0.95, 0.92, 1.12] },
+  slate: { gas: [0.96, 1.0, 1.06], more: 0.0, veil: 1.05, air: [0.96, 1.0, 1.06] },
+  dust: { gas: [1.85, 1.48, 1.12], more: 0.11, veil: 2.2, air: [1.32, 1.06, 0.82] },
+  ice: { gas: [0.84, 1.04, 1.16], more: 0.04, veil: 1.25, air: [0.88, 1.06, 1.16] },
+  yard: { gas: [1.04, 0.99, 0.94], more: 0.04, veil: 1.4, air: [1.08, 1.03, 0.96] },
+  canyon: { gas: [1.18, 1.02, 0.86], more: 0.04, veil: 1.6, air: [1.16, 1.02, 0.88] },
+  rings: { gas: [1.0, 0.97, 1.06], more: -0.06, veil: 1.0, air: [0.96, 0.96, 1.05] },
 };
 /** Banks of gas are lit from this side as well as from the star. */
 const SIDE = new THREE.Vector3(0.85, 0.75, -0.2);

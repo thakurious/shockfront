@@ -93,6 +93,7 @@ async function launch(asDaily: boolean) {
   if (!botPlays) await controls.lock();
   daily = asDaily ? today() : null;
   world = new World(daily ? dailySeed(daily) : newSeed());
+  world.autoFire = botPlays || settings.autoFire;
   bot = botPlays ? new Bot(params.get('bot') === 'clumsy' ? 1 : 0) : null;
   view.load(world);
   recorder.reset();
@@ -237,6 +238,7 @@ function resize() {
 let resolution = settings.resolution;
 onSettings((s) => {
   sound.setLevels(s);
+  world.autoFire = botPlays || s.autoFire;
   view.tune({ fov: s.fov, glow: s.glow, lens: s.lens, shake: reducedMotion() ? 0 : s.shake });
   view.calm = reducedMotion();
   document.documentElement.dataset.motion = reducedMotion() ? 'reduced' : 'full';

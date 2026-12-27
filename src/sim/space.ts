@@ -260,9 +260,23 @@ export class Space {
         ps = [];
         // One system always lies ahead of the start, off to the side, where you see it from the first second.
         const home = x === 0 && y === 0 && z === -1;
+        const clearOf = (pos: Vector3, pad: number) => ps!.every((o) => o.pos.distanceTo(pos) > o.radius * (o.ring ? 2.7 : 1.5) + pad);
         const world = (pos: Vector3, radius: number, ring: boolean, moons: number) => {
+          // Never spawn overlapping giants or intersecting ring systems!
+          if (!home && !clearOf(pos, radius * (ring ? 2.7 : 1.5))) return;
           ps!.push({ pos, radius, kind: 'giant', seed: home ? 0 : 1 + r.int(9999), ring, gone: false });
-          for (let i = 0; i < moons; i++) ps!.push({ pos: home ? new Vector3(210, 62, -520).multiplyScalar(KM) : dir(r).multiplyScalar(radius * r.range(2.2, 4)).add(pos), radius: (home ? 24 : r.range(14, 44)) * KM, kind: 'moon', seed: r.int(1000), ring: false, gone: false });
+          for (let i = 0; i < moons; i++) {
+            const mr = (home ? 24 : r.range(14, 44)) * KM;
+            for (let tries = 0; tries < 8; tries++) {
+              // Keep moons cleanly outside any ring disc (ring outer edge is ~2.58*R) and clear of sibling moons.
+              const distMult = ring ? r.range(3.2, 4.6) : r.range(2.3, 4.0);
+              const mp = home ? new Vector3(210, 62, -520).multiplyScalar(KM) : dir(r).multiplyScalar(radius * distMult).add(pos);
+              if (home || clearOf(mp, mr * 2.2)) {
+                ps!.push({ pos: mp, radius: mr, kind: 'moon', seed: r.int(1000), ring: false, gone: false });
+                break;
+              }
+            }
+          }
         };
         if (home) world(new Vector3(-330, 150, -900).multiplyScalar(KM), 205 * KM, true, 1);
         else {
@@ -276,7 +290,10 @@ export class Space {
         }
         this.planetCells.set(key, ps);
       }
-      out.push(...ps);
+      // Also guard across adjacent cell boundaries so neighboring giant/moon systems never intersect.
+      for (const p of ps) {
+        if (p.seed === 0 || out.every((o) => o.pos.distanceTo(p.pos) > o.radius * (o.ring ? 2.65 : 1.35) + p.radius * (p.ring ? 2.65 : 1.35))) out.push(p);
+      }
     }
     return out;
   }

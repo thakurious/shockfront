@@ -16,6 +16,9 @@ export const OPEN_NAMES: Record<Action, string> = { ...ACTION_NAMES, forward: 'T
 export interface Settings {
   sensitivity: number;
   invertY: boolean;
+  mouseMode: 'relative' | 'stick';
+  autoRoll: boolean;
+  autoFire: boolean;
   keys: Record<Action, string>;
   resolution: 'auto' | 'high' | 'balanced' | 'fast';
   fov: number;
@@ -36,7 +39,7 @@ export interface Settings {
 }
 
 export const DEFAULTS: Settings = {
-  sensitivity: 1, invertY: false,
+  sensitivity: 1, invertY: false, mouseMode: 'relative', autoRoll: false, autoFire: false,
   keys: { forward: 'KeyW', back: 'KeyS', left: 'KeyA', right: 'KeyD', tether: 'KeyE', drift: 'ShiftLeft', dash: 'Space', fire1: 'Mouse0', fire2: 'Mouse2', fire3: 'KeyQ', fire4: 'KeyF', rollLeft: 'KeyZ', rollRight: 'KeyX', rise: 'KeyT', sink: 'KeyG', travel: 'KeyR', behind: 'KeyC', seat: 'KeyV' },
   resolution: 'auto', fov: 66, glow: 1, lens: true, shake: 1, fps: false,
   master: 0.6, effects: 1, engine: 0.8, interface: 0.8, music: 0.6,

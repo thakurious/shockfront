@@ -73,6 +73,8 @@ export class World {
   readonly eye = new Vector3();
   /** What the pulse cannon would shoot at right now. */
   assist: { enemy: Enemy; module: Module } | null = null;
+  /** When true, the nose pulse cannon fires automatically whenever a target is under the crosshair. */
+  autoFire = true;
 
   prev: Input = { dYaw: 0, dPitch: 0, forward: 0, strafe: 0, drift: false, dash: false, tether: false, fire: [false, false, false, false] };
 

@@ -103,16 +103,41 @@ describe('flying through it', () => {
     for (let i = 0; i < 90; i++) w.step(idle, DT);
     expect(w.helm.rate.length()).toBeLessThan(0.01);
   });
-  it('rolls quickly, pulls well and turns flat slowly, best at about half speed', () => {
+  it('rolls quickly, pitches cleanly and has real yaw authority, best around half speed', () => {
     const { rate } = HELM;
-    expect(rate.roll).toBeGreaterThan(rate.pitch * 1.6); expect(rate.pitch).toBeGreaterThan(rate.yaw * 2);
+    expect(rate.roll).toBeGreaterThan(rate.pitch * 1.5);
+    expect(rate.pitch).toBeGreaterThan(rate.yaw * 1.2);
+    expect(rate.yaw).toBeGreaterThanOrEqual(0.9);
     expect(agility(HELM.speed.full * 0.5)).toBe(1);
-    for (const k of [0, 0.2, 0.9, 1.5]) expect(agility(HELM.speed.full * k)).toBeLessThan(0.9);
+    for (const k of [0, 0.1, 1.0, 1.6]) expect(agility(HELM.speed.full * k)).toBeLessThan(0.95);
     // There's no up to run into: a full loop is possible.
     const w = quiet(5); let over = false;
     w.step({ ...idle, dPitch: HELM.throw }, DT);
     for (let i = 0; i < 60 * 9; i++) { w.step(idle, DT); if (w.up.y < -0.9) over = true; }
     expect(over).toBe(true);
+  });
+  it('relative mouse mode settles smoothly to zero with no involuntary roll', () => {
+    const w = quiet(5);
+    w.controlMode = { relative: true, autoRoll: false };
+    w.step({ ...idle, dYaw: -HELM.throw * 0.8 }, DT);
+    for (let i = 0; i < 90; i++) w.step(idle, DT);
+    // Stick glides cleanly back to zero and roll stayed dead flat.
+    expect(Math.hypot(w.helm.stick.x, w.helm.stick.y)).toBeLessThan(0.02);
+    expect(Math.abs(w.helm.rate.z)).toBeLessThan(0.01);
+  });
+  it('dogfight metrics stay in the trackable sweet spot (no angular-velocity spiral)', () => {
+    const w = new OpenWorld(7), bot = new OpenBot(0.25);
+    w.asteroids = [];
+    spawnEnemy(w, 'raider', new Vector3(120, 20, -180));
+    spawnEnemy(w, 'raider', new Vector3(-110, -15, -210));
+    for (let i = 0; i < 60 * 30 && w.enemies.length > 0; i++) {
+      w.player.shield = 100;
+      w.step(bot.think(w, DT), DT);
+      w.events = [];
+    }
+    expect(w.combat.secs).toBeGreaterThan(3);
+    expect(w.combat.avgDeficit).toBeLessThan(0.75);
+    expect(w.combat.tot).toBeGreaterThan(0.3);
   });
   it('slides through a hard turn instead of changing direction with its nose, then comes round', () => {
     const w = quiet(5); let slip = 0;
@@ -292,6 +317,47 @@ describe('the front', () => {
     expect(stay.player.dead).toBe(true);
     expect(run.player.dead).toBe(false);
     expect(run.gap).toBeGreaterThan(3000);
+  });
+  it('planet umbra damps heat and pressure waves, and rocks shatter once into flying debris', () => {
+    const open = quiet(9), shade = quiet(9);
+    const p = shade.planets.find((x) => x.kind === 'moon') ?? shade.planets[0]!;
+    const away = p.pos.clone().sub(shade.star).normalize();
+    // Put `shade` directly inside the moon's leeward shadow cone, at 20 km from the front (well inside heatFrom = 130 km).
+    shade.origin.copy(p.pos).addScaledVector(away, p.radius * 2.0);
+    shade.radius = shade.origin.distanceTo(shade.star) - 20 * KM;
+    const side = new Vector3(-away.z, 0, away.x).normalize();
+    // Move `open` clear of the moon's shadow cone at the exact same 20 km front distance.
+    open.origin.copy(p.pos).addScaledVector(away, p.radius * 2.0).addScaledVector(side, 220 * KM);
+    open.radius = open.origin.distanceTo(open.star) - 20 * KM;
+    expect(shade.sheltered).toBe(true);
+    expect(open.sheltered).toBe(false);
+    expect(open.heat).toBeGreaterThan(0.2);
+    expect(shade.heat).toBeLessThan(open.heat * 0.45);
+    // Fire a pressure wave right across both ships: sheltered ship takes much weaker wave power!
+    const waveR = (w: OpenWorld) => w.radius + w.gap - 10;
+    shade.waves = [waveR(shade)]; open.waves = [waveR(open)];
+    shade.events = []; open.events = [];
+    shade.step(idle, DT); open.step(idle, DT);
+    const sWave = shade.events.find((e) => e.t === 'wave' && e.hit);
+    const oWave = open.events.find((e) => e.t === 'wave' && e.hit);
+    expect(sWave && sWave.t === 'wave' ? sWave.power : 1).toBeLessThan((oWave && oWave.t === 'wave' ? oWave.power : 0) * 0.35);
+
+    // Rock shattering: move the front across a nearby rock and verify it shatters once into physical chunks.
+    const rw = quiet(9);
+    const site = rw.sites.find((s) => s.rocks.length > 0)!;
+    const rock = site.rocks[0];
+    const absRock = site.pos.clone().add(rock.pos);
+    rw.origin.copy(absRock).add(new Vector3(0, 0, -200));
+    rw.radius = absRock.distanceTo(rw.star) - rock.radius * 0.35;
+    rw.events = [];
+    let impacts = 0;
+    for (let i = 0; i < 24; i++) {
+      rw.step(idle, DT);
+      impacts += rw.events.filter((e) => e.t === 'impact').length;
+      rw.events = [];
+    }
+    expect(impacts).toBeGreaterThanOrEqual(1);
+    expect(rw.bodies.some((b) => b.shape === 'chunk' && b.vel.length() > 40)).toBe(true);
   });
 });
 

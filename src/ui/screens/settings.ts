@@ -14,8 +14,17 @@ export function settingsScreen(back: () => void, actions: readonly Action[] = CO
   }, names[a]));
   const tabs: { name: string; keys: (keyof Settings)[]; rows: { el: HTMLElement; refresh: () => void }[] }[] = [
     {
-      name: 'Controls', keys: ['sensitivity', 'invertY', 'keys'],
-      rows: [slider('Mouse speed', 'sensitivity', 0.3, 2.5, 0.05, (v) => v.toFixed(2)), toggle('Invert vertical aim', 'invertY'), ...bindings],
+      name: 'Controls', keys: ['sensitivity', 'invertY', 'mouseMode', 'autoRoll', 'autoFire', 'keys'],
+      rows: [
+        slider('Mouse speed', 'sensitivity', 0.3, 2.5, 0.05, (v) => v.toFixed(2)),
+        toggle('Invert vertical aim', 'invertY'),
+        toggle('Auto-fire nose cannon', 'autoFire', 'Fires the built-in pulse cannon automatically when a target is under the crosshair'),
+        ...(open_ ? [
+          choice('Mouse flight', 'mouseMode', [['relative', 'Relative (crisp)'], ['stick', 'Virtual stick']], 'Relative stops turning when your hand stops; Virtual stick holds deflection like a joystick'),
+          toggle('Auto-roll into turns', 'autoRoll', 'Banks the ship automatically on horizontal mouse movement'),
+        ] : []),
+        ...bindings,
+      ],
     },
     {
       name: 'Graphics', keys: ['resolution', 'fov', 'glow', 'lens', 'shake', 'fps'],

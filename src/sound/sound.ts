@@ -31,6 +31,8 @@ export class Sound {
   private room!: GainNode;
   private hums = new Map<HumName, Hum>();
   private score: Score | null = null;
+  private subOsc: OscillatorNode | null = null;
+  private subGain: GainNode | null = null;
   private last = new Map<string, number>();
   private voices = 0;
   private heard = new WeakSet<Shot>();
@@ -60,6 +62,14 @@ export class Sound {
     this.ui_ = gain(this.master);
     const space = c.createConvolver(); space.buffer = this.hall(); space.connect(this.muffle);
     this.room = gain(space, 0.5);
+    // Deep sub-bass supernova dread bed (38-52 Hz) that intensifies with front proximity and hums ominously in planet umbra.
+    const subOsc = c.createOscillator(), subLP = c.createBiquadFilter(), subGain = c.createGain();
+    subOsc.type = 'triangle'; subOsc.frequency.value = 42;
+    subLP.type = 'lowpass'; subLP.frequency.value = 95; subLP.Q.value = 1.2;
+    subGain.gain.value = 0;
+    subOsc.connect(subLP).connect(subGain).connect(this.effects);
+    subOsc.start();
+    this.subOsc = subOsc; this.subGain = subGain;
     this.setLevels(this.levels);
     this.score = new Score(c, this.music);
     void this.bank.decode(c).then(() => this.hum());
@@ -126,6 +136,65 @@ export class Sound {
     s.start(t);
   }
 
+  /** Synthesized crisp tactical hit-confirm / module-crack ping on the interface bus. */
+  private ping(kind: 'hit' | 'crack') {
+    const c = this.ctx;
+    if (!c || c.state !== 'running') return;
+    const t = c.currentTime, o = c.createOscillator(), g = c.createGain();
+    o.type = kind === 'crack' ? 'triangle' : 'sine';
+    if (kind === 'crack') {
+      o.frequency.setValueAtTime(1420, t);
+      o.frequency.exponentialRampToValueAtTime(2180, t + 0.085);
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(0.14, t + 0.008);
+      g.gain.exponentialRampToValueAtTime(0.0008, t + 0.14);
+    } else {
+      o.frequency.setValueAtTime(1550, t);
+      o.frequency.exponentialRampToValueAtTime(980, t + 0.032);
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(0.075, t + 0.004);
+      g.gain.exponentialRampToValueAtTime(0.0008, t + 0.042);
+    }
+    o.connect(g).connect(this.ui_);
+    o.start(t); o.stop(t + (kind === 'crack' ? 0.16 : 0.05));
+    o.onended = () => { o.disconnect(); g.disconnect(); };
+  }
+
+  /** Synthesized metallic cabin airframe creak under heavy G-load or supernova shockwaves. */
+  private creak(power = 0.6) {
+    const c = this.ctx;
+    if (!c || c.state !== 'running') return;
+    const t = c.currentTime, o = c.createOscillator(), f = c.createBiquadFilter(), g = c.createGain(), p = c.createStereoPanner();
+    o.type = 'sawtooth';
+    const base = 115 + Math.random() * 85;
+    o.frequency.setValueAtTime(base, t);
+    o.frequency.exponentialRampToValueAtTime(base * (0.72 + Math.random() * 0.18), t + 0.42);
+    f.type = 'bandpass'; f.frequency.value = base * 2.2; f.Q.value = 7;
+    g.gain.setValueAtTime(0.0008, t);
+    g.gain.linearRampToValueAtTime(Math.min(0.11, 0.04 + power * 0.06), t + 0.06);
+    g.gain.exponentialRampToValueAtTime(0.0008, t + 0.48);
+    p.pan.value = (Math.random() * 2 - 1) * 0.55;
+    o.connect(f).connect(g).connect(p).connect(this.engine);
+    o.start(t); o.stop(t + 0.5);
+    o.onended = () => { o.disconnect(); f.disconnect(); g.disconnect(); p.disconnect(); };
+  }
+
+  /** Colossal sub-bass seismic drop when a moon or planet is torn apart by the supernova. */
+  private worldDrop() {
+    const c = this.ctx;
+    if (!c || c.state !== 'running') return;
+    const t = c.currentTime, o = c.createOscillator(), g = c.createGain();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(72, t);
+    o.frequency.exponentialRampToValueAtTime(22, t + 2.3);
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.linearRampToValueAtTime(0.32, t + 0.08);
+    g.gain.exponentialRampToValueAtTime(0.0008, t + 2.5);
+    o.connect(g).connect(this.effects);
+    o.start(t); o.stop(t + 2.55);
+    o.onended = () => { o.disconnect(); g.disconnect(); };
+  }
+
   /** Interface sounds: short and mechanical, like switchgear. */
   ui(s: UiSound) { if (s !== 'move' || this.every('move', 0.04)) this.play(`ui_${s}`, { bus: this.ui_ }); }
 
@@ -152,16 +221,25 @@ export class Sound {
   frame(w: World, active: boolean, load?: { thrust: number; jets: number }, dt = 1 / 60) {
     if (!this.ctx) return;
     const p = w.player, o = 'travel' in w ? (w as OpenWorld) : null, on = active && !p.dead ? 1 : 0, t = this.ctx.currentTime, fast = p.vel.length() / (o ? 260 : 80), burning = o?.travel === 'on' ? 1 : 0, push = load ? load.thrust : Math.min(1.4, fast);
-    this.muffle.frequency.setTargetAtTime(this.inside ? 5200 : 20000, t, 0.12);
+    const sheltered = !!o?.sheltered;
+    // Slipping behind a planet's dark umbra shadow muffles external noise to an eerie vacuum hush.
+    this.muffle.frequency.setTargetAtTime(sheltered ? 1850 : this.inside ? 5200 : 20000, t, sheltered ? 0.25 : 0.14);
     const k = Math.min(1.6, push), roll = p.drifting ? 0.35 : 1, out = this.inside ? 0.72 : 1;
     this.set('engine_low', on * (0.34 + 0.5 * k * roll + 0.35 * burning), 0.82 + 0.28 * Math.min(1.4, fast) * roll + 0.25 * burning, 0.14);
     this.set('engine_mid', on * out * (0.05 + 0.46 * k * k * roll + 0.4 * burning), 0.8 + 0.34 * k + 0.35 * burning, 0.1);
     this.set('engine_high', on * out * (Math.max(0, k - 0.55) * 0.55 * roll + 0.75 * burning), 0.86 + 0.22 * k + 0.3 * burning, 0.12);
     this.set('thruster', on * (load ? load.jets ** 1.6 * 0.5 : Math.min(0.12, fast * 0.06)), 0.95 + (load?.jets ?? 0) * 0.15, 0.035);
     this.set('cabin', on * (this.inside ? 1.5 : 0.35), 1, 0.3);
-    const heat = w.heat;
-    this.set('front_far', on * (0.12 + 0.85 * Math.min(1, heat * 1.6)), 0.9 + heat * 0.15, 0.4);
-    this.set('front_near', on * Math.max(0, heat - 0.35) ** 1.3 * 1.9, 0.92 + heat * 0.2, 0.3);
+    const heat = w.heat, frontCover = sheltered ? 0.32 : 1;
+    this.set('front_far', on * frontCover * (0.12 + 0.85 * Math.min(1, heat * 1.6)), 0.9 + heat * 0.15, 0.4);
+    this.set('front_near', on * frontCover * Math.max(0, heat - 0.35) ** 1.3 * 1.9, 0.92 + heat * 0.2, 0.3);
+    // Deep sub-bass dread rumble scaling with proximity & subtly muting inside planet umbra.
+    if (this.subGain && this.subOsc) {
+      this.subGain.gain.setTargetAtTime(on * (0.02 + heat ** 1.4 * 0.22) * (sheltered ? 0.45 : 1), t, 0.35);
+      this.subOsc.frequency.setTargetAtTime(36 + heat * 16, t, 0.4);
+    }
+    // Cockpit airframe stress creaks under high-G combat turns.
+    if (on && this.inside && o && o.felt.length() > 52 && this.every('creak', 1.4)) this.creak(Math.min(1, (o.felt.length() - 45) / 55));
     const rip = w.tether.mode === 'rip' ? w.tether.strain : 0, charge = Math.max(...p.slots.map((s) => s?.charge ?? 0));
     this.set('strain', on * (rip ? 0.35 + rip * 1.1 : 0), 0.8 + rip * 0.55, 0.03);
     this.set('charge', on * charge * 1.1, 0.75 + charge * 0.85, 0.03);
@@ -242,10 +320,10 @@ export class Sound {
         if (e.by === 'rail') { this.play('hit_rail', { ...at(e.pos, 2), gain: Math.max(0.15, at(e.pos, 2).gain) }); break; }
         if (e.kind === 'shield') { if (this.every('ward', 0.09)) this.play('shield', { ...p, gain: p.gain * 0.4, rate: 1.2 }); }
         else if (e.kind === 'rock') { if (this.every('hit_rock', 0.07)) this.play('hit_rock', p); }
-        else if (this.every('hit', 0.04)) this.play('hit', { ...p, gain: p.gain * 1.2 });
+        else if (this.every('hit', 0.04)) { this.play('hit', { ...p, gain: p.gain * 1.2 }); if (e.on) this.ping('hit'); }
         break;
       }
-      case 'crack': this.play('crack', { ...at(e.pos, 1.8), dull: undefined }); break;
+      case 'crack': this.play('crack', { ...at(e.pos, 1.8), dull: undefined }); this.ping('crack'); break;
       case 'rip': own('rip', 1, 1, 0.3); this.step(0.3, 0.6); break;
       case 'kill': {
         const big = e.enemy === 'capital' ? 2 : e.enemy === 'hulk' ? 1 : 0;
@@ -280,7 +358,7 @@ export class Sound {
       case 'jump': own('burn_on', 1, 1.1, 0.3); break;
       case 'burnt': this.play('boom_far', at(e.pos, 2)); break;
       case 'dead': own('boom_big', 1.2, 0.95, 0.5); this.step(0.8, 2.5); break;
-      case 'wave': if (e.hit) { own('wave', 0.45 + 0.6 * Math.min(1, e.power), 1, 0.2); this.step(0.35 + 0.35 * Math.min(1, e.power), 2.2); } else own('wave_far', 0.5 + 0.5 * Math.min(1, e.power), 1, 0); break;
+      case 'wave': if (e.hit) { own('wave', 0.45 + 0.6 * Math.min(1, e.power), 1, 0.2); this.step(0.35 + 0.35 * Math.min(1, e.power), 2.2); if (this.inside && e.power > 0.25) this.creak(e.power); } else own('wave_far', 0.5 + 0.5 * Math.min(1, e.power), 1, 0); break;
       case 'travel':
         if (e.state === 'spool') own('spool', 1, 1, 0);
         else if (e.state === 'on') { own('burn_on', 1, 1, 0.2); this.step(0.4, 1); }
@@ -289,7 +367,7 @@ export class Sound {
       case 'place': case 'region': if (this.every('found', 3)) own('found', e.t === 'region' ? 1 : 0.8, 1, 0.2); break;
       case 'cleared': own('cleared', 1); break;
       case 'capital': if (e.state === 'arrive') { own('arrive', 1.1, 1, 0.3); this.step(0.5, 3); } break;
-      case 'taken': own('swallowed', e.world ? 1.2 : 0.7, e.world ? 0.85 : 1, 0.2); break;
+      case 'taken': own('swallowed', e.world ? 1.25 : 0.7, e.world ? 0.82 : 1, 0.25); if (e.world) { this.worldDrop(); this.step(0.55, 2.5); } break;
     }
   }
 

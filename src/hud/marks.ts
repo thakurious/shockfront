@@ -31,6 +31,7 @@ export class Marks {
   private popups: Popup[] = [];
   private hurts: Hurt[] = [];
   private hitMark = 0;
+  private hitKind: 'hit' | 'crack' | 'kill' = 'hit';
   private lockId = 0;
   private lockAge = 0;
   /** Boxes already holding text this frame, so labels can step out of each other's way. */
@@ -49,7 +50,11 @@ export class Marks {
     this.popups.push({ pos: pos.clone(), text, t: 0, col, size });
     if (this.popups.length > 10) this.popups.shift();
   }
-  hit() { this.hitMark = 1; }
+  hit(kind: 'hit' | 'crack' | 'kill' = 'hit') {
+    const rank = { hit: 1, crack: 2, kill: 3 };
+    if (this.hitMark <= 0.15 || rank[kind] >= rank[this.hitKind]) this.hitKind = kind;
+    this.hitMark = 1;
+  }
   hurt(from: Vector3, hull: boolean) { this.hurts.push({ from: from.clone(), t: 0, hull }); if (this.hurts.length > 5) this.hurts.shift(); }
   reset() { this.popups = []; this.hurts = []; this.lockId = 0; }
   clear() { this.g.setTransform(1, 0, 0, 1, 0, 0); this.g.clearRect(0, 0, this.canvas.width, this.canvas.height); }
@@ -129,10 +134,10 @@ export class Marks {
     this.threats(w, at, W, H);
     this.behind(w, at, W, H);
     this.target(w, view, at, px, cx, cy, R, dt);
-    this.parts(w, at, view);
+    this.parts(w, at, view, time);
     this.lead(w, at);
     this.rings(w, view, at, cx, cy, W, H);
-    this.tether(w, at, time);
+    this.tether(w, at, cx, cy, R, time);
     this.reticle(w, at, cx, cy, R, dt);
     p.slots.forEach((slot, i) => this.ammo(slot, cx, cy, R, i, time));
     this.damage(w, cx, cy, R, dt);
@@ -228,10 +233,28 @@ export class Marks {
     const col = m.cracked ? CSS.take : colourOf(m.kind), core = m.kind === 'core' || m.cracked, f = clamp(core ? e.core / e.maxCore : m.armor / m.maxArmor, 0, 1);
     g.globalAlpha = 0.35 + 0.65 * lock;
     this.brackets(x, y, r * (1 + (1 - lock) * 1.3), col);
-    // Armour left, as a bar the width of the brackets. Cracked parts show the hull behind them instead.
-    const bw = Math.max(44, r * 2), by = y + r + 8;
-    g.fillStyle = CSS.under; g.fillRect(x - bw / 2 - 1, by - 1, bw + 2, 6);
+    // Subtle directional heading chevron on the bracket edge so you read an enemy's turn vector at 150-350 u!
+    const spd = e.vel.length();
+    if (spd > 10 && at(v.copy(m.world).addScaledVector(e.vel, Math.min(32, spd * 0.45) / spd))) {
+      const dx = s.x - x, dy = s.y - y, dl = Math.hypot(dx, dy);
+      if (dl > r * 0.65) {
+        const ang = Math.atan2(dy, dx), bx = x + (dx / dl) * (r + 8), by = y + (dy / dl) * (r + 8);
+        this.stroke(col, 1.8, () => {
+          g.moveTo(bx + Math.cos(ang + 2.45) * 7, by + Math.sin(ang + 2.45) * 7);
+          g.lineTo(bx + Math.cos(ang) * 4, by + Math.sin(ang) * 4);
+          g.lineTo(bx + Math.cos(ang - 2.45) * 7, by + Math.sin(ang - 2.45) * 7);
+        }, 2);
+      }
+    }
+    // Armour left, as a bar the width of the brackets, plus a thin hull core bar underneath when targeting an intact mount.
+    const bw = Math.max(46, r * 2), by = y + r + 8;
+    g.fillStyle = CSS.under; g.fillRect(x - bw / 2 - 1, by - 1, bw + 2, core ? 6 : 10);
     g.fillStyle = col; g.fillRect(x - bw / 2, by, bw * f, 4);
+    if (!core) {
+      const hullF = clamp(e.core / e.maxCore, 0, 1);
+      g.fillStyle = 'rgba(232,226,212,0.22)'; g.fillRect(x - bw / 2, by + 5, bw, 3);
+      g.fillStyle = CSS.bone; g.fillRect(x - bw / 2, by + 5, bw * hullF, 3);
+    }
     if (lock > 0.6) {
       const name = m.cracked ? `${PART_NAMES[m.kind]}, cracked` : PART_NAMES[m.kind], rest = `${e.capital?.name ?? SHIP_NAMES[e.type][0]}, ${metres(d)}`, ty = cy + R + 20;
       g.font = "700 14px 'B612'";
@@ -245,58 +268,92 @@ export class Marks {
     g.globalAlpha = 1;
   }
 
-  /** Small diamonds on every stealable part of the ship you're fighting: hollow while armoured, solid once cracked. */
-  private parts(w: World, at: (p: Vector3) => boolean, view: View) {
+  /** Small diamonds on every stealable part of the ship you're fighting: hollow while armoured, pulsing solid once cracked. */
+  private parts(w: World, at: (p: Vector3) => boolean, view: View, time: number) {
     for (const e of w.enemies) {
       const mine = w.assist?.enemy === e;
       for (const m of e.modules) {
         if (m.kind === 'core' || (mine && w.assist!.module === m && !m.cracked) || (!m.cracked && (!mine || m.kind === 'plate'))) continue;
-        if (m.world.distanceTo(view.camera.position) > 260 || !at(m.world)) continue;
-        this.diamond(s.x, s.y, m.cracked ? 6 : 4.5, m.cracked ? CSS.take : colourOf(m.kind), m.cracked);
+        if (m.world.distanceTo(view.camera.position) > 350 || !at(m.world)) continue;
+        const pulse = m.cracked ? 1.5 * Math.sin(time * 11) : 0;
+        this.diamond(s.x, s.y, (m.cracked ? 7 : 5) + pulse, m.cracked ? CSS.take : colourOf(m.kind), m.cracked);
       }
     }
   }
 
-  /** Where to aim a flak burst or mine so it meets the target. A railgun lands instantly and needs no lead. */
+  /** Where to lead your active weapon (flak, mine, or twin autocannons) so shots land cleanly on moving ships. */
   private lead(w: World, at: (p: Vector3) => boolean) {
-    if (!w.assist) return;
-    const { g } = this, { module: m, enemy: e } = w.assist, p = w.player;
+    const p = w.player;
+    // Use the locked module if we have one, otherwise the nearest forward enemy within range so you can lead before locking!
+    let targetPos: Vector3 | null = null, targetVel: Vector3 | null = null;
+    if (w.assist) {
+      targetPos = w.assist.module.world;
+      targetVel = w.assist.enemy.vel;
+    } else {
+      let best = Infinity;
+      for (const e of w.enemies) {
+        if (e.dead) continue;
+        v2.subVectors(e.pos, p.pos);
+        const d = v2.length();
+        if (d > T.aim.range * 1.25 || d < 8) continue;
+        const ang = Math.acos(Math.min(1, v2.dot(w.fwd) / d));
+        if (ang < 0.45 && d + ang * 220 < best) { best = d + ang * 220; targetPos = e.pos; targetVel = e.vel; }
+      }
+    }
+    if (!targetPos || !targetVel) return;
+    const { g } = this;
     const slot = p.slots.find((x) => x && x.ammo > 0 && x.kind !== 'rail');
-    if (!slot) return;
-    const flak = slot.kind === 'flak', speed = flak ? T.flak.speed : T.mine.speed, d = m.world.distanceTo(p.pos);
-    if (d > (flak ? T.flak.speed * T.flak.life * 1.15 : 140)) return;
-    // Shots inherit your velocity: all of it for flak, 60% for mines.
-    v2.copy(e.vel).addScaledVector(p.vel, flak ? -1 : -0.6).multiplyScalar(d / speed).add(m.world);
-    if (!at(m.world)) return;
+    const flak = slot?.kind === 'flak', mine = slot?.kind === 'mine';
+    const speed = flak ? T.flak.speed : mine ? T.mine.speed : T.pulse.speed;
+    const inherit = flak ? -1 : mine ? -0.6 : 0;
+    const d = targetPos.distanceTo(p.pos);
+    const maxR = flak ? T.flak.speed * T.flak.life * 1.2 : mine ? 160 : T.aim.range * 1.15;
+    if (d > maxR) return;
+    v2.copy(targetVel).addScaledVector(p.vel, inherit).multiplyScalar(d / speed).add(targetPos);
+    if (!at(targetPos)) return;
     const x0 = s.x, y0 = s.y;
     if (!at(v2)) return;
-    const x = s.x, y = s.y, col = CSS[slot.kind], len = Math.hypot(x - x0, y - y0);
+    const x = s.x, y = s.y, col = slot ? CSS[slot.kind] : CSS.ice, len = Math.hypot(x - x0, y - y0);
     if (len > 14) this.stroke(col, 1, () => { const f = 7 / len; g.moveTo(x0, y0); g.lineTo(x + (x0 - x) * f, y + (y0 - y) * f); }, 2);
     this.stroke(col, 1.75, () => { g.moveTo(x + 7, y); g.arc(x, y, 7, 0, TAU); });
-    g.fillStyle = col; g.beginPath(); g.arc(x, y, 1.6, 0, TAU); g.fill();
+    g.fillStyle = col; g.beginPath(); g.arc(x, y, 1.7, 0, TAU); g.fill();
   }
 
-  private tether(w: World, at: (p: Vector3) => boolean, time: number) {
+  private tether(w: World, at: (p: Vector3) => boolean, cx: number, cy: number, R: number, time: number) {
     const { g } = this, t = w.tether, key = keyName(settings.keys.tether);
     if (t.mode === 'idle') {
       const target = findTetherTarget(w);
       if (!target || !at(target.pos)) return;
       const x = s.x, y = s.y, weapon = target.kind === 'module' ? target.module.kind : target.kind === 'body' ? target.body.weapon : null;
       if (target.kind === 'module' || weapon) {
-        const r = 24 + Math.sin(time * 9) * 1.5, name = target.kind === 'module' ? PART_NAMES[target.module.kind] : PART_NAMES[weapon!];
-        this.stroke(CSS.take, 2.25, () => { g.moveTo(x, y - r); g.lineTo(x + r, y); g.lineTo(x, y + r); g.lineTo(x - r, y); g.closePath(); });
-        this.label(`${key}  ${target.kind === 'module' ? 'Rip' : 'Grab'} ${name.toLowerCase()}`, x, y - r - 13, CSS.take, 16);
+        const r = 24 + Math.sin(time * 10) * 2.2, name = target.kind === 'module' ? PART_NAMES[target.module.kind] : PART_NAMES[weapon!];
+        // Subtle dashed grapple lock-line from reticle edge to rip-able weapon so latch readiness reads instantly.
+        const dx = x - cx, dy = y - cy, dl = Math.hypot(dx, dy);
+        if (dl > R + r + 10) {
+          g.save();
+          g.setLineDash([4, 6]);
+          this.stroke('rgba(255, 152, 72, 0.55)', 1.5, () => {
+            g.moveTo(cx + (dx / dl) * (R + 6), cy + (dy / dl) * (R + 6));
+            g.lineTo(x - (dx / dl) * (r + 4), y - (dy / dl) * (r + 4));
+          }, 0);
+          g.restore();
+        }
+        this.stroke(CSS.take, 2.5, () => { g.moveTo(x, y - r); g.lineTo(x + r, y); g.lineTo(x, y + r); g.lineTo(x - r, y); g.closePath(); });
+        this.label(`${key}  ${target.kind === 'module' ? 'Rip' : 'Grab'} ${name.toLowerCase()}`, x, y - r - 14, CSS.take, 16);
       } else {
         this.stroke(CSS.bone2, 1.25, () => { g.moveTo(x, y - 9); g.lineTo(x + 9, y); g.lineTo(x, y + 9); g.lineTo(x - 9, y); g.closePath(); });
       }
       return;
     }
     if (t.mode === 'rip' && at(t.tip)) {
-      const x = s.x, y = s.y;
-      g.beginPath(); g.arc(x, y, 34, 0, TAU); g.strokeStyle = CSS.under; g.lineWidth = 8; g.stroke();
-      g.beginPath(); g.arc(x, y, 34, -Math.PI / 2, -Math.PI / 2 + TAU * clamp(t.strain, 0, 1)); g.strokeStyle = CSS.take; g.lineWidth = 5; g.stroke();
-      if (t.module) this.icon(t.module.kind as IconName, x, y, 26, CSS.take);
-      this.label('Pull away', x, y - 52, CSS.take, 16);
+      const strain = clamp(t.strain, 0, 1);
+      const buzz = strain * strain * 3.0;
+      const x = s.x + Math.sin(time * 95) * buzz, y = s.y + Math.cos(time * 83) * buzz;
+      const col = strain > 0.85 ? '#fff2d6' : CSS.take;
+      g.beginPath(); g.arc(x, y, 36, 0, TAU); g.strokeStyle = CSS.under; g.lineWidth = 9; g.stroke();
+      g.beginPath(); g.arc(x, y, 36, -Math.PI / 2, -Math.PI / 2 + TAU * strain); g.strokeStyle = col; g.lineWidth = 5.5; g.stroke();
+      if (t.module) this.icon(t.module.kind as IconName, x, y, 26, col);
+      this.label(`Pull away  ${Math.round(strain * 100)}%`, x, y - 54, col, 16);
     } else if (t.mode === 'hold' && t.body && at(t.tip)) {
       const full = !!t.body.weapon;
       const x = s.x, y = s.y;
@@ -317,10 +374,24 @@ export class Marks {
     this.stroke(CSS.bone, 1.25, () => { for (const a of [-Math.PI / 2, Math.PI / 2]) { g.moveTo(cx + Math.cos(a - 0.22) * R, cy + Math.sin(a - 0.22) * R); g.arc(cx, cy, R, a - 0.22, a + 0.22); } }, 2);
     g.globalAlpha = 1;
 
-    this.hitMark = Math.max(0, this.hitMark - dt * 7);
+    const decay = this.hitKind === 'hit' ? 6.5 : 3.2;
+    this.hitMark = Math.max(0, this.hitMark - dt * decay);
     if (this.hitMark > 0) {
-      g.globalAlpha = this.hitMark;
-      this.stroke('#fff', 2, () => { for (const a of [0.785, 2.356, 3.927, 5.498]) { g.moveTo(cx + Math.cos(a) * 14, cy + Math.sin(a) * 14); g.lineTo(cx + Math.cos(a) * 21, cy + Math.sin(a) * 21); } });
+      const k = this.hitMark, punch = 1 + (1 - k) * (this.hitKind === 'kill' ? 0.55 : 0.25);
+      const col = this.hitKind === 'kill' ? CSS.threat : this.hitKind === 'crack' ? CSS.take : '#ffffff';
+      const inner = (this.hitKind === 'hit' ? 12 : 14) * punch, outer = (this.hitKind === 'kill' ? 28 : this.hitKind === 'crack' ? 25 : 21) * punch;
+      g.globalAlpha = Math.min(1, k * 1.4);
+      this.stroke(col, this.hitKind === 'hit' ? 2.2 : 3.0, () => {
+        for (const a of [0.785, 2.356, 3.927, 5.498]) {
+          g.moveTo(cx + Math.cos(a) * inner, cy + Math.sin(a) * inner);
+          g.lineTo(cx + Math.cos(a) * outer, cy + Math.sin(a) * outer);
+        }
+      });
+      // Expanding micro-ring on crack/kill so module breaks & kills feel razor-sharp!
+      if (this.hitKind !== 'hit') {
+        const rr = 18 + (1 - k) * (this.hitKind === 'kill' ? 28 : 20);
+        this.stroke(col, 1.8, () => { g.moveTo(cx + rr, cy); g.arc(cx, cy, rr, 0, TAU); }, 2);
+      }
       g.globalAlpha = 1;
     }
 
@@ -352,7 +423,9 @@ export class Marks {
 
   private warnings(w: World, cx: number, cy: number, R: number) {
     const p = w.player;
-    if (w.gap < w.burnRange) this.label(w.gap < 0 ? 'Inside the front. Get out' : 'Burning. Get ahead of the front', cx, cy + R + 42, CSS.threat, 18, 1);
+    if ('sheltered' in w && (w as unknown as { sheltered: boolean }).sheltered && w.gap < 15000) {
+      this.label('Sheltered in planet umbra', cx, cy + R + 42, CSS.ice, 14, 1);
+    } else if (w.gap < w.burnRange) this.label(w.gap < 0 ? 'Inside the front. Get out' : 'Burning. Get ahead of the front', cx, cy + R + 42, CSS.threat, 18, 1);
     const down = p.shield <= 0, last = p.hull === 1 && p.shield < 35;
     if (down || last) this.label(down && last ? 'Shield down. Last hull section' : down ? 'Shield down' : 'Last hull section', cx, cy + R + 42, CSS.threat, 15, 1);
   }

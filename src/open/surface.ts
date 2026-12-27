@@ -65,14 +65,17 @@ export function partMaterial(noise: Noise, scans: Scans, size: number, lamp = 3,
   const rusty = smoothstep(0.52, 0.72, broad.x.mul(0.5).add(mid.x.mul(0.35)).add(rust.w.mul(0.2))).mul(worn).toVar();
   const bare = smoothstep(0.55, 0.85, mid.y.mul(0.5).add(fine.y.mul(0.28)).add(a.w.mul(0.3))).mul(chips).toVar();
   const soot = smoothstep(0.55, 0.8, broad.y.mul(0.75).add(mid.z.mul(0.35))).mul(worn).toVar();
-  const painted = tint.mul(a.xyz.mul(4.2).add(0.12)).mul(b.xyz.mul(2.2).add(0.55));
-  const coat = mix(mix(painted, a.xyz.mul(b.xyz.mul(2).add(0.5)).mul(0.42), bare.mul(0.45)), rust.xyz.mul(vec3(0.62, 0.46, 0.38)), rusty.mul(0.75));
-  m.colorNode = mix(coat, vec3(0.012, 0.011, 0.0105), soot.mul(0.82)).mul(an.w.mul(0.6).add(0.4));
-  m.metalnessNode = mix(surf.x.mul(0.6), float(0.75), bare).mul(float(1).sub(rusty.mul(0.8))).mul(float(1).sub(soot.mul(0.8)));
-  m.roughnessNode = mix(surf.y.mul(0.55).add(an.z.mul(0.5)), an.z.mul(0.8), bare).add(bn.z.sub(0.5).mul(0.3)).add(rusty.mul(0.22)).add(soot.mul(0.3)).clamp(0.2, 1);
+  const painted = tint.mul(a.xyz.mul(4.8).add(0.16)).mul(b.xyz.mul(2.1).add(0.58));
+  const coat = mix(mix(painted, a.xyz.mul(b.xyz.mul(2).add(0.5)).mul(0.46), bare.mul(0.42)), rust.xyz.mul(vec3(0.62, 0.46, 0.38)), rusty.mul(0.62));
+  m.colorNode = mix(coat, vec3(0.015, 0.015, 0.017), soot.mul(0.72)).mul(an.w.mul(0.55).add(0.45));
+  m.metalnessNode = mix(surf.x.mul(0.62), float(0.78), bare).mul(float(1).sub(rusty.mul(0.75))).mul(float(1).sub(soot.mul(0.75)));
+  m.roughnessNode = mix(surf.y.mul(0.52).add(an.z.mul(0.48)), an.z.mul(0.75), bare).add(bn.z.sub(0.5).mul(0.28)).add(rusty.mul(0.2)).add(soot.mul(0.26)).clamp(0.18, 1);
   const lean = an.xy.mul(2).sub(1).mul(0.9).add(bn.xy.mul(2).sub(1).mul(0.4)).toVar();
   m.normalNode = normalMap(vec3(lean.mul(0.5).add(0.5), 1));
-  m.emissiveNode = tint.mul(surf.z).mul(lamp).add(wear(noise, 0.18 / size));
+  // Subtle silver-slate Fresnel silhouette rim so dark hulls stay legible against atmospheric mist.
+  const rim = float(1).sub(normalView.dot(positionViewDirection).abs()).pow(3.8).mul(0.16);
+  const rimCol = vec3(0.24, 0.27, 0.32).mul(rim);
+  m.emissiveNode = tint.mul(surf.z).mul(lamp).add(wear(noise, 0.18 / size)).add(rimCol);
   return m;
 }
 

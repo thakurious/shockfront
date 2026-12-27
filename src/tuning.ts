@@ -28,17 +28,17 @@ export const T = {
     shieldOnKill: 8,
   },
   aim: {
-    assistDeg: 5.5, // pulse cannon picks targets inside this cone
-    railAssistDeg: 2.2,
-    range: 240,
+    assistDeg: 6.5, // pulse cannon picks targets inside this cone
+    railAssistDeg: 2.5,
+    range: 340,
   },
-  pulse: { rate: 11, damage: 1, speed: 330, life: 0.85 },
-  rail: { ammo: 5, chargeTime: 0.55, damage: 18, length: 620, width: 1.5, recoil: 16 },
-  flak: { ammo: 8, cooldown: 0.42, pellets: 12, damage: 1.7, speed: 290, life: 0.26, spread: 0.1, recoil: 20, clearRange: 70 },
-  mine: { ammo: 3, cooldown: 0.7, speed: 75, arm: 0.45, life: 3.6, radius: 78, pull: 5200, blast: 18, blastRadius: 26, railBend: 7 },
+  pulse: { rate: 11, damage: 1, speed: 410, life: 0.9 },
+  rail: { ammo: 5, chargeTime: 0.55, damage: 18, length: 680, width: 1.6, recoil: 16 },
+  flak: { ammo: 8, cooldown: 0.42, pellets: 12, damage: 1.7, speed: 340, life: 0.46, spread: 0.085, recoil: 20, clearRange: 90 },
+  mine: { ammo: 3, cooldown: 0.7, speed: 85, arm: 0.45, life: 3.6, radius: 78, pull: 5200, blast: 18, blastRadius: 26, railBend: 7 },
   tether: {
-    range: 105,
-    coneDeg: 11,
+    range: 140,
+    coneDeg: 13,
     speed: 520,
     ripBase: 0.75, // strain per second just from holding on
     ripPull: 0.03, // extra strain per u/s of pulling away

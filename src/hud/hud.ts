@@ -30,9 +30,10 @@ export class Hud {
   handle(e: SimEvent, w: World) {
     const { marks } = this;
     switch (e.t) {
-      case 'rip': marks.popup(e.pos, `${PART_NAMES[e.kind]} +${e.score}`, CSS.take, 17); break;
-      case 'kill': marks.popup(e.pos, `+${e.score}${e.how === 'throw' || e.how === 'bomb' ? ' thrown' : e.how === 'friendly fire' ? ' friendly fire' : ''}`, CSS.bone, e.enemy === 'capital' ? 30 : e.enemy === 'hulk' ? 22 : 15); break;
-      case 'spark': if (e.kind === 'hull') marks.hit(); break;
+      case 'rip': marks.popup(e.pos, `${PART_NAMES[e.kind]} +${e.score}`, CSS.take, 17); marks.hit('crack'); break;
+      case 'crack': marks.hit('crack'); break;
+      case 'kill': marks.popup(e.pos, `+${e.score}${e.how === 'throw' || e.how === 'bomb' ? ' thrown' : e.how === 'friendly fire' ? ' friendly fire' : ''}`, CSS.bone, e.enemy === 'capital' ? 30 : e.enemy === 'hulk' ? 22 : 15); marks.hit('kill'); break;
+      case 'spark': if (e.kind === 'hull') marks.hit('hit'); break;
       case 'hurt': marks.hurt(e.from, e.hull); this.instruments.hurt(e.hull); break;
       case 'equip': this.instruments.install(e.slot); break;
       case 'sector': {
