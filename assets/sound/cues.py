@@ -1,0 +1,76 @@
+S = lambda n, *t: [(n, x) for x in t]
+SAIGA = [2.31, 4.46, 6.11, 7.84, 9.30, 10.56]; HK = [.27, .60, .89, 1.20, 1.49, 1.76]; R870 = [22.25, 28.98, 34.40, 38.57]; BARRETT = [15.04, 19.04, 23.04]; CRACK = [7.60, 15.85, 24.48]
+CUES = {
+  # ---- Your guns ----
+  # Twin autocannon: a hard mechanical crack, a chest-high thump, and the bolt.
+  'pulse': ('hit', [[('g_mk44', [.31, 2.19][i % 2], .30, 0, dict(semi=[0, .6, -.5, .3, -.8, .9][i], fade=.2)), ('g_hk416', HK[i], .16, -7, dict(hp=700, fade=.1)), ('g_fw3ar', .06, .22, -3, dict(lp=420, semi=-2 + i * .3)), ('f_saiga', SAIGA[i], .09, -17, dict(hp=1500, at=.035))] for i in range(6)], -15, False),
+  'flak': ('hit', [[('g_870', R870[i], 1.1, -2, dict(semi=-3, hp=45)), ('g_tankcannon', [.52, 2.94, 16.36, 28.38][i], 1.3, -3, dict(hp=35)), ('g_howc1', 0, 1.8, 0, dict(semi=[0, 1, -1, .5][i], hp=30)), ('x_notail', 0, .7, -5, dict(semi=-2, lp=5000)), ('g_pmshot', 0, .8, -6), ('f_heavy15', .44, .6, -13, dict(at=.17, hp=120)), ('f_ammo', [.07, .29, .52, .94][i], .3, -21, dict(at=.27, hp=600))] for i in range(4)], -9, False),
+  'flak_far': ('hit', [[('g_howdist', 0, 2.4, 0, dict(semi=a)), ('x_dist17', .03, 2, -6, dict(lp=1800)), ('g_tankbattle', b, 1.5, -5)] for a, b in [(0, .72), (2, 3.35), (-2, .06)]], -14, False),
+  'rail': ('hit', [[('e_surge', .05, 1.6, -3, dict(semi=[0, -1.5, 1][i])), ('x_crack', CRACK[i], 1.4, -2, dict(hp=60)), ('g_barrett', BARRETT[i], 1.2, -3, dict(hp=50)), ('g_superblast', 0, 2.2, -4, dict(semi=-3, hp=30)), ('g_sweet', 0, 2.6, -3, dict(hp=28)), ('i_steel', .1, 3, -13, dict(at=.03, semi=-2, hp=60)), ('e_arcs', [2.98, 4.01, 5.41][i], .5, -15, dict(at=.12, hp=1500)), ('n_steam', .24, 1.6, -21, dict(at=.55, hp=400)), ('sfx_rail_fire', 0, 3, -8)] for i in range(3)], -8, True),
+  'rail_far': ('hit', [[('x_dist26', .01, 3, 0, dict(semi=a)), ('e_surge', .05, 1.4, -7, dict(lp=2200)), ('x_crack', c, 1.6, -5, dict(lp=2600))] for a, c in [(0, 7.60), (2, 24.48)]], -13, False),
+  'mine_launch': ('hit', [[('m_air', t, .5, -4, dict(hp=300)), ('m_gl', 0, 1.1, -3, dict(lp=2600, semi=-3)), ('f_heavy15', .44, .7, -4), ('f_bay', .22, .8, -9, dict(at=.12))] for t in (.05, 1.35)], -13, False),
+  'mine_open': ('hit', [[('m_plasma', 0, 2, 0, dict(semi=-4)), ('e_surge', .05, 1.6, -8, dict(semi=-9)), ('x_whoo3', 0, 3.2, -4), ('h_shield', .16, 3, -7, dict(hp=22, semi=7)), ('sfx_mine_open', 0, 4, -4)]], -11, True),
+  # ---- Shells arriving ----
+  'hit': ('hit', [[('i_multi', t, .3, 0, dict(hp=180, fade=.2, semi=s)), (e, a, .28, -5, dict(hp=300))] for t, s, e, a in [(1.15, 0, 'i_bi22', .02), (1.93, 1, 'i_heavy8', .02), (3.21, -1, 'i_plate02', .04), (3.77, 2, 'm_nail', .07), (4.48, 0, 'i_bi22', .02), (6.06, -2, 'i_heavy8', .02), (6.40, 1.5, 'i_plate02', .04)]], -18, False),
+  'hit_rock': ('hit', [[(n, t, .9, 0, dict(hp=90, semi=-3)), ('i_rockdeb', u, .5, -5, dict(hp=200))] for n, t, u in [('i_rock26', .10, .56), ('i_rock26', .52, .86), ('i_rock26', .89, .12), ('i_rocks', 2.79, .99)]], -19, False),
+  'hit_rail': ('hit', [[('i_heavy8', .02, .7, 0, dict(semi=-4)), ('x_ms', 0, 1.2, -3), ('i_tank01', 0, 2.6, -5, dict(semi=a)), ('i_steel', .1, 2.4, -7), ('t_deb55', 2.43, 1.6, -12, dict(at=.2, hp=300))] for a in (0, -3)], -11, False),
+  'whizz': ('hit', [[(n, t, .5, 0, dict(hp=150, fade=.3))] for n, t in [('i_fly5', .1), ('i_fly6', .06), ('i_whizz', 1.46), ('i_whizz', 2.79), ('i_whizz', 9.89), ('i_whizz', 11.10)]], -17, False),
+  'shield': ('hit', [[('h_captain', .51, .9, 0, dict(semi=-2)), ('i_bi22', .02, .5, -3, dict(lp=1600)), ('sfx_shield_hit', 0, 1.6, -2, dict(semi=i)), ('e_weld', w, .4, -14, dict(hp=1200))] for i, w in enumerate((.62, 1.36, 2.31))], -13, True),
+  'hull': ('hit', [[(n, t, 2.4, 0, dict(hp=30)), ('x_low10', .03, 1.2, -1), ('x_ms', 0, .9, -5), ('t_smash', s, 1.2, -6), ('t_deb55', 2.43, 2, -10, dict(at=.25)), ('t_destroy', d, 1, -12, dict(at=.12))] for n, t, s, d in [('i_crash90', .07, .83, .15), ('i_crash199', .02, 3.87, 1.28)]], -8, True),
+  # ---- Things coming apart ----
+  'crack': ('hit', [[('i_platemed', 0, 1.3, 0, dict(semi=a)), ('i_sledge', 0, 1, -3), ('t_deb97', d, 1, -7, dict(at=.05, hp=250))] for a, d in [(0, .96), (-3, 1.41), (3, 2.11)]], -14, False),
+  'rip': ('hit', [[('i_crash90', .07, 1.8, 0), ('t_destroy', d, 1.4, -2, dict(hp=120)), ('t_morph', m, 1.2, -5, dict(semi=-4)), ('x_ms', 0, 1, -3), ('c_cable', 1.53, 1, -8), ('t_deb55', 2.43, 1.8, -8, dict(at=.35))] for d, m in [(.15, 3.12), (1.28, 6.37), (2.37, 4.44)]], -10, True),
+  'impact': ('hit', [[(n, t, 2, 0, dict(semi=s)), ('i_shelf', .11, 1.6, -5), ('t_deb97', .96, 1.4, -11, dict(at=.12))] for n, t, s in [('i_tank01', 0, -2), ('z_heavy', .96, 0), ('t_drop', .94, -1)]], -13, False),
+  'boom': ('hit', [[(n, t, d, 0, dict(semi=s, hp=28)), ('x_low10', .03, 1.2, -4), ('x_ms', 0, 1, -7, dict(semi=-s)), ('x_crack', c, 1.5, -6), (m, mt, 2.4, -11, dict(at=.18, hp=150))] for n, t, d, s, c, m, mt in [('x_medlong', 0, 3.1, 0, 7.6, 't_deb11', .08), ('x_large07', .05, 2.6, 1, 15.85, 't_deb55', 2.43), ('x_large08', 0, 3.6, 2, 24.48, 't_scrap', 2.04), ('x_dist26', .01, 4, -1, 32.66, 't_deb97', .96), ('x_dist17', .03, 3, -3, 7.6, 't_collapse', 2.65)]], -9, False),
+  'boom_big': ('hit', [[('x_large08', 0, 3.7, 0, dict(semi=-3)), ('x_exp8', .03, 8, -2, dict(semi=s)), ('x_boom36', .07, 4, -5), ('x_space', sp, 6, -5), ('t_collapse', .1, 4.5, -10, dict(at=.7)), ('t_deb11', .08, 4, -13, dict(at=1.4))] for s, sp in [(0, 8.01), (-2, 32.75)]], -7, True),
+  'boom_capital': ('hit', [[('x_planetlow', .1, 14, 0), ('x_quake', 1.68, 13, -4, dict(at=.4)), ('x_planethigh', .05, 6.4, -1), ('z_ruin', 0, 5.8, -4), ('x_exp8', .03, 10, -3, dict(at=1.1, semi=-4)), ('t_collapse', .1, 5, -8, dict(at=2.2, semi=-5)), ('t_groan', .13, 7, -9, dict(at=3.2, semi=-4))]], -6, True),
+  'boom_far': ('hit', [[(n, t, 5, 0, dict(lp=lp)), ('x_low10', .03, 1.4, -7)] for n, t, lp in [('x_dist05', .05, 2500), ('x_dist17', .03, 1800), ('x_dist26', .01, 2200), ('x_dist38', .02, 1500)]], -14, False),
+  'mine_blast': ('hit', [[('x_large08', 0, 3.6, -1), ('m_plasma', 0, 2.2, -2, dict(semi=-6)), ('x_space', a, 5, -2), ('x_low10', .03, 1.5, -1), ('i_rocks', 5.10, 3, -14, dict(at=.4))] for a in (.02, 46.0)], -8, True),
+  # ---- The line, the mounts ----
+  'tether_fire': ('hit', [[('c_cable', t, 1, 0, dict(hp=200)), ('m_nail', .07, .4, -4), ('m_air', .05, .3, -12, dict(hp=800))] for t in (.20, 6.16)], -16, False),
+  'tether_latch': ('hit', [[('c_chain', t, .8, 0, dict(semi=-5)), ('i_plate02', .04, .9, -2), ('f_heavy15', .44, .5, -5)] for t in (.38, .04)], -15, False),
+  'tether_miss': ('hit', [[('c_cable', 5.93, 1, 0, dict(lp=2600)), ('c_latch', .15, .4, -8)]], -21, False),
+  'catch': ('hit', [[('c_latch', .15, .6, -2), ('f_heavy15', .44, .7, 0), ('c_chain', .38, .5, -9, dict(semi=-4))]], -16, False),
+  'equip': ('hit', [[('f_bay', .22, 1.2, -1, dict(semi=2)), ('f_reload16', r, .9, -2, dict(at=.18)), ('c_latch', 1.33, .3, -2, dict(at=.42)), ('c_turret', 3.66, .7, -9, dict(at=.1)), ('f_heavy15', .44, .7, -4, dict(at=.44))] for r in (0, .9)], -14, True),
+  'spent': ('hit', [[('f_saiga', .37, .3, 0, dict(semi=-3)), ('f_m4ch', 5.38, .5, -4, dict(at=.09)), ('n_steam', .24, 1.4, -11, dict(at=.12, hp=500)), ('u_neg', 0, .35, -15, dict(at=.05, lp=3000))]], -17, True),
+  'throw': ('hit', [[('w_airy', .25, .7, 0, dict(semi=-2)), ('m_gl', 0, .8, -4, dict(lp=1800)), ('m_air', t, .4, -7, dict(hp=300))] for t in (.05, 1.35)], -14, False),
+  # ---- Flying ----
+  'dash': ('hit', [[('n_steam', .24, 1.1, -1, dict(semi=s)), ('n_burner', b, .9, 0, dict(hp=60, fade=.7)), ('w_airy', .25, .7, -6), ('x_low10', .03, .7, -8)] for s, b in ((0, 6), (-2, 12))], -14, True),
+  'kick': ('hit', [[('w_action', 0, 2, 0), ('n_burner', 9, 1.6, -3, dict(fade=1.3)), ('x_boom36', .07, 1.8, -5), ('n_g4f', .02, 1.6, -5, dict(fade=1.2))]], -13, True),
+  'spool': ('hit', [[('n_podstart', 0, 3, 0, dict(semi=-4, fade=.3)), ('sfx_rail_charge', 0, 2.6, -8, dict(semi=-7, lp=2500)), ('n_craft', 20, 2.6, -5, dict(fade=.3))]], -17, True),
+  'burn_on': ('hit', [[('w_titan', .13, 4.5, 0), ('p_battle', 0, 5.5, -2), ('x_boom36', .07, 4, -1), ('x_planethigh', .05, 4, -6)]], -10, True),
+  'burn_off': ('hit', [[('n_off', 5.51, 2.2, -4), ('x_whoo20', .15, 3.2, 0, dict(semi=-2)), ('t_groan', .13, 3, -9, dict(at=.3))]], -13, True),
+  'pass': ('hit', [[(n, t, d, 0, dict(hp=50, semi=s, fade=d * .6))] for n, t, d, s in [('p_alien', 2.6, 3.1, 0), ('n_f22', 6.5, 5, 2), ('p_battle', 0, 4.5, 3)]], -17, False),
+  # ---- Warnings ----
+  'warn_rail': ('hit', [[('sfx_rail_charge', 0, 1.5, 0, dict(hp=250)), ('e_crackle', 1.56, 1.4, -9, dict(hp=900)), *[('u_beep4', .05, .1, -9 + i * .6, dict(at=t, semi=-3)) for i, t in enumerate((0, .32, .58, .79, .95, 1.07, 1.16, 1.24))]]], -17, False),
+  'warn_flak': ('hit', [[('u_beep4', .05, .09, 0, dict(semi=-7)), ('u_beep4', .05, .09, 0, dict(semi=-7, at=.13))]], -22, False),
+  'alarm': ('hit', [[('u_alarm6', 0, 2.1, 0, dict(fade=.4, lp=5000)), ('n_off', .33, 2, -9)]], -21, True),
+  'contact': ('hit', [[('u_beep53', .13, 1, 0, dict(semi=-5, lp=5000)), ('x_cav', .08, 3, -3)]], -20, True),
+  'found': ('hit', [[('r_spatial', 0, 1.9, -9, dict(semi=-5, lp=5000)), ('x_cav', .08, 5, 0), ('u_trans6', .17, 2, -9, dict(semi=-4))]], -21, True),
+  'cleared': ('hit', [[('u_confirm', .16, 3, 0), ('x_cav', .08, 4, -5)]], -19, True),
+  'arrive': ('hit', [[('z_ruin', 0, 5.8, 0), ('t_groan', .13, 7.4, -3, dict(semi=-6, at=.4)), ('p_cargo', 4, 9, -3, dict(lp=1500, semi=-3)), ('t_sub', .56, 9, -6, dict(at=1.5)), ('x_boom91', 0, 4, -2)]], -10, True),
+  # ---- The front ----
+  'wave': ('hit', [[('z_ruin', 0, 5.8, 0), ('x_boom91', 0, 4, -1, dict(at=.05)), ('x_quake', 1.68, 7, -3, dict(fade=5)), ('t_groan', .13, 6, -6, dict(at=.4)), ('t_deb55', 2.43, 2, -14, dict(at=.5)), ('sfx_shock_wave', 0, 8, -4)]], -8, True),
+  'wave_far': ('hit', [[('x_boom05', .03, 4, 0, dict(lp=300)), ('x_cav', .08, 6, -4, dict(lp=500)), ('s_rumblef', 20, 6, -5, dict(lp=200))]], -19, True),
+  'plume': ('hit', [[('x_volcano', a, 7, 0, dict(fade=5)), ('s_ignite', .03, 7, -4, dict(semi=-4)), ('x_cav', .08, 6, -4)] for a in (0, 7, 14)], -15, True),
+  'bolt': ('hit', [[(n, t, 3.6, 0, dict(hp=35)), ('e_surge', .05, .8, -11, dict(semi=-3))] for n, t in [('s_thunder', 6.65), ('s_thunder', 9.68), ('s_thunder2', 1.97), ('s_thunder2', 6.19)]], -14, True),
+  'swallowed': ('hit', [[('x_quake', 14, 9, 0, dict(fade=6)), ('t_collapse', .1, 5, -5, dict(semi=-7, at=.5)), ('x_planethigh', .05, 6, -3, dict(semi=-4)), ('t_buckle', 0, 8, -8, dict(semi=-3, at=1))]], -13, True),
+  # ---- Always running ----
+  'engine_low': ('loop', [('n_alien', 30, 0, dict(lp=900)), ('n_mother', 5, -5, dict(lp=700))], 14, -20, True),
+  'engine_mid': ('loop', [('n_craft', 24, 0), ('n_pod', 20, -9, dict(semi=-5, lp=1800))], 13, -20, True),
+  'engine_high': ('loop', [('n_burner', 4, 0, dict(hp=70)), ('n_f22', 7, -6)], 9, -20, True),
+  'thruster': ('loop', [('n_rcjet', 60, 0, dict(hp=500)), ('n_steam', .8, -8, dict(hp=700))], 6, -22, True),
+  'cabin': ('loop', [('a_low10', 30, 0), ('a_cockpit', 8, -7, dict(lp=600)), ('h_loop32', 0, -14)], 20, -26, True),
+  'front_far': ('loop', [('s_rumblef', 20, 0, dict(lp=260)), ('s_planet', 40, -4, dict(lp=400))], 18, -20, True),
+  'front_near': ('loop', [('x_quake', 12, 0), ('s_house', 40, -5, dict(hp=120, semi=-5)), ('s_kosmo', 10, -4)], 20, -18, True),
+  'charge': ('loop', [('e_crackle', 6, 0, dict(hp=400)), ('h_field', 10, 1), ('h_loop32', 0, -6, dict(semi=12))], 5, -22, True),
+  'mine_hold': ('loop', [('h_field', 14, 0), ('n_alien', 60, -3, dict(semi=-5)), ('sfx_mine_hold', .5, -4)], 7, -20, False),
+  'strain': ('loop', [('t_scrape', 6, 0, dict(hp=80, semi=4)), ('t_sub', 4, -2, dict(semi=5)), ('sfx_tether_strain', .5, -9, dict(lp=5000))], 7, -19, True),
+  # ---- Interface ----
+  'ui_move': ('hit', [[('u_cursor', .15, .12, 0, dict(semi=-4))]], -30, True),
+  'ui_adjust': ('hit', [[('u_light', .02, .16, 0, dict(semi=-2))]], -28, True),
+  'ui_tally': ('hit', [[('u_switch', .09, .1, 0, dict(semi=3))]], -32, True),
+  'ui_select': ('hit', [[('u_onoff', .06, .3, 0, dict(semi=-3)), ('c_latch', .15, .4, -5), ('x_low10', .03, .5, -9)]], -22, True),
+  'ui_back': ('hit', [[('u_wclose', .15, .5, -6, dict(semi=-4, lp=3000)), ('u_onoff', .06, .3, 0, dict(semi=-6))]], -25, True),
+  'ui_front': ('hit', [[('w_energy', 0, 3.4, 0), ('x_boom36', .07, 3, -3, dict(lp=600)), ('w_airy', .25, .7, -8)]], -19, True),
+}

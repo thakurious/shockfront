@@ -1,0 +1,136 @@
+/* Fixed instruments. The marks over the world are drawn by marks.ts. */
+#hud { position: fixed; inset: 0; z-index: 3; opacity: 0; transition: opacity var(--t-state); text-shadow: 0 0 3px rgb(5 6 8 / .9), 0 0 8px rgb(5 6 8 / .7); }
+#hud[data-on=true] { opacity: 1; }
+[data-mode=dying] #hud { opacity: 0; transition: opacity 700ms; }
+/* ---- The chase ---- */
+.chase { position: absolute; top: 24px; left: 50%; width: min(460px, 34vw); transform: translateX(-50%); display: grid; grid-template-columns: 1fr auto; gap: 8px 16px; font-size: 14px; line-height: 1.2; }
+.chase-track { grid-column: 1 / -1; position: relative; height: 18px; background: linear-gradient(var(--line-2), var(--line-2)) 0 50% / 100% 1px no-repeat; }
+.chase-track > i { position: absolute; }
+/* The front's own arc, with everything it has taken filled in behind it. */
+.chase-front { left: 0; top: 0; bottom: 0; width: var(--front, 0%); min-width: 6px; border-right: 2.5px solid var(--take); border-radius: 0 9px 9px 0 / 0 50% 50% 0; background: repeating-linear-gradient(-60deg, rgb(255 138 61 / .55) 0 2px, rgb(5 6 8 / .6) 2px 6px); }
+.chase-you { left: var(--you, 40%); top: 2px; width: 14px; height: 14px; margin-left: -7px; background: var(--bone); clip-path: polygon(0 8%, 100% 50%, 0 92%, 26% 50%); }
+.chase-rings { left: var(--rings, 96%); top: 0; display: grid; gap: 2px; margin-left: -2px; }
+.chase-rings i { width: 4px; height: 4.6px; box-shadow: inset 0 0 0 1px var(--bone-2); }
+.chase[data-open=true] .chase-rings i { background: var(--ice); box-shadow: none; }
+.chase-risk { margin-left: 10px; font: 700 20px/14px var(--name); color: var(--take); }
+.chase[data-burning=true] .chase-gap, .chase[data-burning=true] .chase-risk { color: var(--threat); }
+.chase-drive { display: flex; align-items: center; gap: 6px; }
+.drive-bar { width: 84px; height: 5px; background: linear-gradient(var(--bone), var(--bone)) 0 0 / calc(var(--drive, 0) * 100%) 100% no-repeat, rgb(232 226 212 / .2); }
+.chase[data-open=true] .chase-drive { color: var(--ice); } .chase[data-open=true] .drive-bar { background: var(--ice); }
+
+.status, .tally, .chase, .assembly, .banner, #hint { zoom: var(--hud-scale, 1); }
+
+/* Darkens the top corners and the chase strip just enough to read them in front of the star. */
+#hud::before { opacity: var(--shade, 1); content: ''; position: absolute; inset: 0; background: radial-gradient(ellipse 300px 170px at 0 0, rgb(5 6 8 / .62), transparent), radial-gradient(ellipse 300px 170px at 100% 0, rgb(5 6 8 / .62), transparent), radial-gradient(ellipse 380px 110px at 50% 0, rgb(5 6 8 / .62), transparent); }
+
+/* ---- Wave and who's left in it ---- */
+.status { position: absolute; top: 24px; left: 32px; }
+.wave-line { display: flex; align-items: baseline; gap: 14px; }
+.wave-name { font: 700 28px/1 var(--name); }
+.wave-note { font-size: 14px; color: var(--bone); }
+.contacts { display: flex; flex-wrap: wrap; gap: 4px 6px; margin-top: 12px; max-width: 280px; }
+.contact { color: var(--bone); filter: drop-shadow(0 0 2px rgb(5 6 8 / .9)); transition: opacity 300ms, transform 300ms var(--in), color var(--t-state); }
+.contact .icon { width: 20px; height: 20px; }
+.contact-hulk .icon { width: 28px; height: 28px; margin-top: -4px; }
+.contact[data-attacking=true] { color: var(--threat); }
+.contact.gone { opacity: 0; transform: translateY(8px); }
+
+/* ---- Score ---- */
+.tally { position: absolute; top: 24px; right: 32px; display: grid; justify-items: end; gap: 10px; }
+.score { font: 700 40px/.8 var(--name); font-variant-numeric: tabular-nums; }
+.chain { display: grid; grid-template-columns: auto auto; align-items: center; gap: 6px 10px; opacity: 0; transition: opacity var(--t-state); }
+.chain[data-on=true] { opacity: 1; }
+.mult-value { font: 700 24px/1 var(--name); font-variant-numeric: tabular-nums; }
+.chain-pips { display: flex; gap: 4px; }
+.chain-pips i { width: 7px; height: 7px; box-shadow: inset 0 0 0 1px var(--bone); background: rgb(5 6 8 / .5); }
+.chain[data-step='1'] i:nth-child(-n+1), .chain[data-step='2'] i:nth-child(-n+2), .chain[data-step='3'] i { background: var(--bone); }
+.chain-time { grid-column: 1 / -1; justify-self: end; width: 96px; height: 3px; background: linear-gradient(var(--bone), var(--bone)) 100% 0 / calc(var(--left, 0) * 100%) 100% no-repeat, rgb(5 6 8 / .55); }
+.fps { font-size: 12px; color: var(--bone-2); }
+
+/* ---- Ship plan and mounts ---- */
+.assembly { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); display: grid; grid-template-columns: 216px 160px 216px; align-items: center; }
+.plan { width: 160px; height: 160px; }
+.plan path { fill: rgb(9 10 12 / .66); stroke: var(--bone); stroke-width: 1.25; transition: fill var(--t-state), stroke var(--t-state); }
+.plan .plan-ring path, .plan .plan-ring circle { fill: none; stroke-width: 5; transition: none; }
+.ring-track { stroke: rgb(5 6 8 / .62); }
+.plan .ring-lag { stroke: var(--bone); stroke-dasharray: var(--lag, 100) 200; opacity: .6; }
+.plan .ring-now { stroke: var(--ice); stroke-dasharray: var(--shield, 100) 200; }
+.plan .plan-wing, .plan .plan-fin, .plan .plan-engine { stroke: var(--bone-2); }
+.plan .plan-canopy { fill: var(--void); stroke: none; }
+.plan .hull-1, .plan .hull-2, .plan .hull-3 { fill: var(--bone); }
+.plan .plan-dash { fill: var(--ice); stroke: none; clip-path: inset(calc((1 - var(--dash, 1)) * 100%) 0 0 0); transition: none; }
+.plan .plan-leader { fill: none; stroke: var(--line-2); }
+.plan .plan-mount { fill: var(--kind, transparent); stroke: var(--bone); }
+/* Hull sections go from the nose back. A lost one is a red outline: gone, not just empty. */
+[data-hull='2'] .hull-3, [data-hull='1'] .hull-3, [data-hull='0'] .hull-3, [data-hull='1'] .hull-2, [data-hull='0'] .hull-2, [data-hull='0'] .hull-1 { fill: rgb(255 69 52 / .22); stroke: var(--threat); }
+[data-shield=down] .ring-track { stroke: rgb(255 69 52 / .5); }
+.hit-shield .plan { animation: knock 160ms var(--out); }
+.hit-hull .plan { animation: knock 420ms var(--out); --by: 9px; }
+@keyframes knock { 0% { transform: translate(var(--by, 3px), calc(var(--by, 3px) * -.6)); } 35% { transform: translate(calc(var(--by, 3px) * -.6), calc(var(--by, 3px) * .4)); } }
+
+.reading { height: 22px; font-size: 13px; line-height: 22px; color: var(--bone); }
+.reading b { font-size: 16px; }
+.bay { display: grid; gap: 4px; }
+.bay-left { text-align: right; }
+[data-shield=low] .reading-shield, [data-shield=down] .reading-shield { color: var(--threat); }
+
+.mount { position: relative; display: flex; align-items: center; gap: 12px; height: 50px; padding: 0 10px; background: var(--plate); text-shadow: none; box-shadow: inset 0 0 0 1px var(--line); transition: box-shadow var(--t-state), background var(--t-state); }
+.mount-left { flex-direction: row-reverse; }
+/* Heat runs along the edge nearest the ship's keel. Past the mark, shots hit harder and wear double. */
+.mount-heat { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: linear-gradient(var(--take), var(--take)) 0 0 / calc(var(--heat, 0) * 100%) 100% no-repeat; opacity: .75; }
+.mount-left .mount-heat { transform: scaleX(-1); }
+.mount[data-hot=true] { box-shadow: inset 0 0 0 1px var(--take); } .mount[data-hot=true] .mount-heat { opacity: 1; height: 4px; }
+.mount[data-hot=true] .full { background: var(--take); }
+.mount-icon .icon { width: 30px; height: 30px; color: var(--kind); stroke-width: 1.2; }
+.mount-body { flex: 1; min-width: 0; display: grid; gap: 4px; justify-items: start; }
+.mount-left .mount-body { justify-items: end; }
+.mount-top { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+.mount-left .mount-top { flex-direction: row-reverse; }
+.mount-name { font: 600 16px/1.1 var(--name); }
+.mount-key .keycap { height: 18px; min-width: 0; padding: 0 5px; font-size: 0; gap: 0; border: 0; background: none; color: var(--bone-2); }
+.mount-key .keycap:not(:has(.icon)) { font-size: 12px; border: 1px solid var(--line-2); }
+.mount-shots { display: flex; gap: 3px; }
+.mount-left .mount-shots { flex-direction: row-reverse; }
+.mount-shots i { width: 10px; height: 6px; background: rgb(232 226 212 / .16); transition: background var(--t-state); }
+.mount-shots .full { background: var(--kind); }
+.mount-shots .gain { background: none; box-shadow: inset 0 0 0 1px var(--kind); }
+.mount-note { font-size: 12px; line-height: 1.2; color: var(--bone); }
+.mount-note:empty { display: none; }
+.mount[data-state=open] { background: none; box-shadow: inset 0 0 0 1px var(--line); }
+.mount[data-state=open] .mount-name { color: var(--bone-2); font-weight: 500; text-shadow: 0 0 3px var(--void); }
+.mount[data-state=open] .mount-shots, .mount[data-state=open] .mount-heat { display: none; }
+.mount[data-state=incoming] .mount-shots, .mount[data-state=burnt] .mount-heat { display: none; }
+.mount[data-state=incoming] { box-shadow: inset 0 0 0 1px var(--kind); }
+/* Wear shows on the part itself: the last third of its shots runs hot, then it's scrap. */
+.mount[data-state=low] .mount-icon .icon { stroke-dasharray: 7 1.6; color: color-mix(in srgb, var(--kind), var(--take) 45%); }
+.mount[data-state=low] .full { background: color-mix(in srgb, var(--kind), var(--take) 45%); }
+.mount[data-state=burnt] { background: repeating-linear-gradient(-45deg, rgb(255 138 61 / .26) 0 8px, transparent 8px 16px), var(--plate); box-shadow: inset 0 0 0 1px var(--take); }
+.mount[data-state=burnt] .mount-icon .icon { color: var(--take); stroke-dasharray: 4 2.6; }
+.mount[data-state=burnt] .mount-shots { display: none; }
+.mount[data-state=burnt] .mount-note { color: var(--take); font-weight: 700; }
+/* Bolting on: the plate drives in towards the ship, overshoots, and the part draws itself. */
+.mount.installed { animation: bolt var(--t-move) var(--spring) both; }
+.mount-left { --from: -36px; } .mount-right { --from: 36px; }
+.mount.installed::after { content: ''; position: absolute; inset: 0; background: var(--kind); animation: spent 420ms ease-out both; }
+.installed .mount-icon path, .installed .mount-icon circle { stroke-dasharray: 80; animation: draw 520ms 80ms var(--out) both; }
+@keyframes bolt { from { transform: translateX(var(--from)); } }
+@keyframes spent { from { opacity: .85; } to { opacity: 0; } }
+@keyframes draw { from { stroke-dashoffset: 80; } }
+
+/* ---- Messages ---- */
+.banner { position: absolute; top: 15vh; left: 0; right: 0; display: grid; justify-items: center; gap: 6px; visibility: hidden; opacity: 0; transition: opacity 260ms, visibility 0s 260ms; }
+.banner.on { visibility: visible; opacity: 1; transition: opacity 90ms; }
+.banner b { font: 700 52px/1 var(--name); font-stretch: 112%; }
+.banner span { font-size: 16px; min-height: 1.5em; }
+.banner.on b, .banner.on span { animation: wipe 420ms var(--out) both; }
+.banner.on span { animation-delay: 110ms; }
+@keyframes wipe { from { clip-path: inset(0 100% 0 0); transform: translateX(-14px); } to { clip-path: inset(0 -4px); } }
+#hint { position: absolute; top: 28vh; left: 0; right: 0; display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 16px; opacity: 0; transition: opacity var(--t-state); }
+#hint.on { opacity: 1; }
+
+@media (max-width: 1100px) {
+  .assembly { grid-template-columns: 184px 140px 184px; } .plan { width: 140px; height: 140px; }
+  .mount-icon .icon { width: 26px; height: 26px; } .mount { gap: 8px; }
+}
+@media (max-width: 620px) { .assembly { transform: translateX(-50%) scale(.72); transform-origin: bottom; } }
+[data-motion=reduced] .banner.on b, [data-motion=reduced] .banner.on span, [data-motion=reduced] .plan, [data-motion=reduced] .installed .mount-icon * { animation: none; }

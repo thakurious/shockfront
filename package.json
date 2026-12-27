@@ -11,7 +11,8 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@fontsource/saira-condensed": "^6.0.0",
+    "@fontsource-variable/saira": "^6.0.0",
+    "@fontsource/b612": "^6.0.0",
     "three": "^0.188.0"
   },
   "devDependencies": {

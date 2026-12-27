@@ -2,7 +2,8 @@ import { Vector3 } from 'three';
 import { T } from '../tuning';
 import { equip, throwBody } from './weapons';
 import type { Body, Enemy, Input, Module } from './types';
-import { approach, segHit, type World } from './world';
+import { shove, approach, segHit, type World } from './world';
+import { KIND } from './enemies';
 
 const DEG = Math.PI / 180;
 const a = new Vector3();
@@ -24,7 +25,7 @@ export function findTetherTarget(w: World): TetherTarget | null {
     a.subVectors(pos, w.eye);
     const d = a.length();
     if (d - radius > range || d < 0.5) return;
-    const ang = Math.max(0, Math.acos(Math.max(-1, Math.min(1, a.dot(w.fwd) / d))) - Math.atan(radius / d));
+    const ang = Math.max(0, Math.acos(Math.max(-1, Math.min(1, a.dot(w.aim) / d))) - Math.atan(radius / d));
     if (ang > cone) return;
     const score = ang + d * 0.0006 + bias;
     if (score < bestScore) { bestScore = score; best = make(); }
@@ -32,19 +33,19 @@ export function findTetherTarget(w: World): TetherTarget | null {
   for (const e of w.enemies) {
     if (e.dead) continue;
     for (const m of e.modules) if (m.cracked) consider(m.world, m.radius + 1, -1, () => ({ kind: 'module', enemy: e, module: m, pos: m.world }));
-    if (e.type === 'hulk') consider(e.pos, e.radius, 0.6, () => ({ kind: 'swing', enemy: e, pos: e.pos }));
+    if (!KIND[e.type].light && !e.hull) consider(e.pos, e.radius, 0.6, () => ({ kind: 'swing', enemy: e, pos: e.pos }));
   }
   for (const o of w.bodies) if (!o.dead && !o.held && o.thrown <= 0) consider(o.pos, o.radius, o.weapon ? -0.5 : 0, () => ({ kind: 'body', body: o, pos: o.pos }));
   if (best) return best;
 
   // Nothing to grab: anchor to rock where the crosshair actually touches it.
-  b.copy(w.eye).addScaledVector(w.fwd, range);
+  b.copy(w.eye).addScaledVector(w.aim, range);
   let near = 2;
   for (const r of w.asteroids) {
     const t = segHit(w.eye, b, r.pos, r.radius);
     if (t >= 0 && t < near) {
       near = t;
-      const p = new Vector3().copy(w.eye).addScaledVector(w.fwd, range * t);
+      const p = new Vector3().copy(w.eye).addScaledVector(w.aim, range * t);
       p.sub(r.pos).setLength(r.radius).add(r.pos);
       best = { kind: 'swing', enemy: null, pos: p };
     }
@@ -116,7 +117,7 @@ export function updateTether(w: World, input: Input, dt: number) {
       const away = b.subVectors(p.vel, e.vel).dot(a);
       t.strain += dt * (T.tether.ripBase + T.tether.ripPull * Math.max(0, away));
       // The line pulls on both ends; light ships get dragged, you get slowed.
-      e.vel.addScaledVector(a, (e.type === 'raider' ? 34 : 5) * dt);
+      e.vel.addScaledVector(a, shove(e, 34, 5) * dt);
       if (d > t.length + 12) p.vel.addScaledVector(a, -Math.min(60, (d - t.length) * 1.5) * dt);
       if (t.strain >= 1) rip(w, e, m, a);
       return;
@@ -162,7 +163,7 @@ export function updateTether(w: World, input: Input, dt: number) {
     }
 
     case 'swing': {
-      if (t.enemy?.dead) return cut(w);
+      if (t.enemy?.dead || (!t.enemy && w.gapTo(t.anchor) < 0)) return cut(w);
       const anchor = t.enemy ? t.enemy.pos : t.anchor;
       t.tip.copy(anchor);
       if (!input.tether) {
@@ -192,12 +193,13 @@ function rip(w: World, e: Enemy, m: Module, away: Vector3) {
   const t = w.tether;
   e.modules = e.modules.filter((x) => x !== m);
   w.rips++;
+  w.charge(T.drive.rip);
   const score = w.addScore(T.score.rip);
   w.giveShield(T.player.shieldOnRip);
   w.player.dashCd = 0;
   w.emit({ t: 'rip', pos: m.world.clone(), dir: away.clone(), kind: m.kind, score });
   const vel = b.copy(away).multiplyScalar(70).add(e.vel).clone();
-  const o = m.kind === 'plate'
+  const o = m.kind === 'plate' || m.kind === 'emitter'
     ? w.addBody('plate', m.world, vel, 2.2, 40)
     : w.addBody(m.kind as Body['shape'], m.world, vel, 1.6, 20, m.kind as Body['weapon'], 1);
   t.enemy = t.module = null;
@@ -205,7 +207,7 @@ function rip(w: World, e: Enemy, m: Module, away: Vector3) {
   t.strain = 0;
   t.mode = 'reel';
   // Small ships are built around their gun and come apart with it; hulks lose a big bite of core.
-  e.core -= e.type === 'raider' ? e.maxCore : T.hulk.ripCoreDamage;
-  e.vel.addScaledVector(away, e.type === 'raider' ? 20 : 6);
+  e.core -= KIND[e.type].light ? e.maxCore : KIND[e.type].rip;
+  e.vel.addScaledVector(away, shove(e, 20, 6));
   if (e.core <= 0) w.killEnemy(e, true, 'rip');
 }

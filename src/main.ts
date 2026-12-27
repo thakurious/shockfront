@@ -1,28 +1,38 @@
-import '@fontsource/saira-condensed/500.css';
-import '@fontsource/saira-condensed/700.css';
-import './style.css';
+import '@fontsource-variable/saira/standard.css';
+import '@fontsource/b612/400.css';
+import '@fontsource/b612/700.css';
+import './ui/theme.css';
+import './ui/menus.css';
+import './hud/hud.css';
 import * as THREE from 'three/webgpu';
-import { Sound } from './audio';
+import { Sound } from './sound/sound';
 import { Hints } from './hints';
-import { Hud } from './hud';
+import { Hud } from './hud/hud';
 import { Controls } from './input';
+import { Recorder } from './recorder';
+import { dailySeed, logRun, today } from './records';
 import { CanvasGuard } from './render/canvasGuard';
-import { CSS } from './render/palette';
 import { View } from './render/view';
+import { onSettings, reducedMotion, settings } from './settings';
 import { Bot } from './sim/bot';
 import type { Input, SimEvent } from './sim/types';
 import { World } from './sim/world';
 import { makeTuner } from './tuner';
+import { manualScreen } from './ui/screens/manual';
+import { pauseScreen } from './ui/screens/pause';
+import { recordsScreen } from './ui/screens/records';
+import { resultsScreen, type Result } from './ui/screens/results';
+import { settingsScreen } from './ui/screens/settings';
+import { titleScreen } from './ui/screens/title';
+import { Shell } from './ui/shell';
 
-type Mode = 'title' | 'play' | 'pause' | 'over';
+/** `demo` is the bot flying behind an idle title screen. */
+type Mode = 'title' | 'demo' | 'play' | 'pause' | 'over';
 const $ = <E extends HTMLElement = HTMLElement>(q: string) => document.querySelector<E>(q)!;
 const params = new URLSearchParams(location.search);
 /** `?bot` lets the bot play a real run, for checking the game without hands. */
 const botPlays = params.has('bot');
-const store = {
-  get: (k: string, d: number) => Number(localStorage.getItem(`shockfront.${k}`) ?? d),
-  set: (k: string, v: number) => localStorage.setItem(`shockfront.${k}`, String(v)),
-};
+const DEMO_AFTER = 45_000;
 
 const canvas = $<HTMLCanvasElement>('#game');
 const renderer = new THREE.WebGPURenderer({ canvas, antialias: false, powerPreference: 'high-performance', forceWebGL: params.has('webgl') });
@@ -30,88 +40,111 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.05;
 
 const view = new View(renderer);
-const hud = new Hud($<HTMLCanvasElement>('#hud'));
+const hud = new Hud($<HTMLCanvasElement>('#marks'), $('#hud'));
 const sound = new Sound();
 const hints = new Hints($('#hint'));
 const tuner = makeTuner();
-const controls = new Controls(canvas, () => { if (mode === 'play' && !botPlays) setMode('pause'); });
+const recorder = new Recorder();
+const controls = new Controls(canvas, () => { if (mode === 'play' && !botPlays) pause(); });
 
 let mode: Mode = 'title';
 let world = new World(newSeed());
-let bot: Bot | null = new Bot();
+let bot: Bot | null = null;
+let daily: string | null = null;
+let result: Result;
 let freeze = 0; // hit-stop: real seconds left almost frozen
 let slow = 1;
-let overAt = 0;
+let diedAt = 0;
 let quality = 1; // lowered when the GPU can't keep up
+let touched = performance.now(); // last sign of a person, for the demo
 
 function newSeed() { return Number(params.get('seed')) || (Math.random() * 2 ** 31) | 0; }
 
+// ---- Screens ----
+
+const shell = new Shell($('#ui'), (s) => sound.ui(s));
+/** Settings, manual and records open over either the title or a paused run, and go back to it. */
+const home = () => shell.show(mode === 'pause' ? 'pause' : 'title');
+const open = (name: string) => () => shell.show(name);
+shell.add('title', titleScreen({ launch: () => void launch(false), daily: () => void launch(true), manual: open('manual'), settings: open('settings'), records: open('records') }));
+shell.add('settings', settingsScreen(home));
+shell.add('manual', manualScreen(home));
+shell.add('records', recordsScreen(home));
+shell.add('pause', pauseScreen(() => recorder.data, () => world.gates.map((g) => g.to), { resume, restart: () => { logRun(recorder.data, daily); void launch(daily !== null); }, settings: open('settings'), manual: open('manual'), end: () => finish(false) }));
+shell.add('results', resultsScreen(() => result, () => void launch(daily !== null), toTitle, (s) => sound.ui(s)));
+
 function setMode(m: Mode) {
   mode = m;
-  $('#title').hidden = m !== 'title';
-  $('#pause').hidden = m !== 'pause';
-  $('#over').hidden = m !== 'over';
-  $('#stats').hidden = m === 'title';
-  if (m !== 'play') { controls.unlock(); hints.update(null); }
-  if (m !== 'play') sound.frame(world, false);
-  if (m === 'title') {
-    const best = store.get('best', 0);
-    $('#title .best').textContent = best ? `Your best: ${best.toLocaleString()}` : '';
-    hud.clear();
-  }
+  document.documentElement.dataset.mode = m;
+  hud.show(m === 'play');
+  if (m === 'play') return;
+  controls.unlock();
+  hints.update(null);
 }
 
-async function launch() {
+function toTitle() {
+  setMode('title');
+  touched = performance.now();
+  shell.show('title');
+}
+
+async function launch(asDaily: boolean) {
   sound.start();
   if (!botPlays) await controls.lock();
-  world = new World(newSeed());
+  daily = asDaily ? today() : null;
+  world = new World(daily ? dailySeed(daily) : newSeed());
   bot = botPlays ? new Bot(params.get('bot') === 'clumsy' ? 1 : 0) : null;
   view.load(world);
+  recorder.reset();
   hud.reset();
-  freeze = 0; slow = 1;
+  freeze = 0; slow = 1; diedAt = 0;
   setMode('play');
+  shell.show(null);
 }
 
-async function resume() {
+function pause() {
+  setMode('pause');
+  shell.show('pause', { sweep: false });
+}
+
+async function resume(): Promise<boolean> {
   sound.start();
   tuner.hide();
-  // Browsers refuse to recapture the mouse for about a second after Esc; staying paused is the honest answer.
-  if (await controls.lock()) setMode('play');
+  if (!(await controls.lock())) return false;
+  setMode('play');
+  shell.show(null, { sweep: false });
+  return true;
 }
 
-function endRun() {
-  const best = store.get('best', 0), top = world.score > best;
-  if (top) store.set('best', world.score);
-  $('#over h2').textContent = top ? 'New best' : 'Burnt out';
-  $('#over .tally').innerHTML = `<b>${world.score.toLocaleString()}</b> points${top || !best ? '' : `, best ${best.toLocaleString()}`}<br>Wave ${world.wave}, ${world.kills} kills, ${world.rips} parts ripped off`;
-  overAt = performance.now();
+function finish(died: boolean) {
+  result = { run: recorder.data, before: logRun(recorder.data, daily), daily, died };
   setMode('over');
+  shell.show('results');
 }
 
-let waveTimer = 0;
-function banner(text: string, seconds: number) {
-  $('#wave').textContent = text;
-  waveTimer = seconds;
+function startDemo() {
+  world = new World(newSeed());
+  bot = new Bot();
+  slow = 1;
+  view.load(world);
+  mode = 'demo';
+  document.documentElement.dataset.mode = 'demo';
 }
+
+// ---- Simulation ----
 
 function react(e: SimEvent) {
   view.handle(e, world);
-  if (mode === 'title') return;
+  if (mode === 'demo') { if (e.t === 'dead') { slow = 0.22; diedAt = performance.now(); } return; }
+  recorder.handle(e, world);
+  hud.handle(e, world);
   sound.handle(e, world);
   if (!botPlays) hints.handle(e);
   switch (e.t) {
-    case 'rip': freeze = 0.075; hud.popup(e.pos, `RIPPED +${e.score}`, CSS.hot, 25); break;
-    case 'kill':
-      freeze = Math.max(freeze, e.enemy === 'hulk' ? 0.13 : 0.03);
-      hud.popup(e.pos, `+${e.score}${e.how === 'throw' || e.how === 'bomb' ? ' THROWN' : e.how === 'friendly fire' ? ' FRIENDLY FIRE' : ''}`, CSS.text, e.enemy === 'hulk' ? 32 : 21);
-      break;
-    case 'spark': if (e.kind === 'hull') hud.hit(); break;
-    case 'hurt':
-      if (e.hull) freeze = 0.1;
-      $('#hurt').style.opacity = String(e.hull ? 1 : Math.min(0.7, 0.2 + e.amount * 0.014));
-      break;
-    case 'wave': banner(`Wave ${e.n}`, 1.6); break;
-    case 'dead': slow = 0.22; overAt = performance.now(); break;
+    case 'rip': freeze = 0.075; break;
+    case 'kill': freeze = Math.max(freeze, e.enemy === 'hulk' || e.enemy === 'capital' ? 0.13 : 0.03); break;
+    case 'hurt': if (e.hull) freeze = 0.1; break;
+    case 'dead': slow = 0.22; diedAt = performance.now(); document.documentElement.dataset.mode = 'dying'; break;
   }
 }
 
@@ -121,35 +154,54 @@ function advance(input: Input, dt: number) {
   for (let i = 0; i < steps; i++) {
     const now = bot ? bot.think(world, h) : i ? { ...input, dYaw: 0, dPitch: 0 } : input;
     world.step(now, h);
+    if (mode === 'play') recorder.tick(world, h);
     const events = world.events;
     world.events = [];
     for (const e of events) react(e);
   }
 }
 
-const shown = { score: 0 };
-function updateStats(dt: number) {
-  shown.score += (world.score - shown.score) * (1 - Math.exp(-14 * dt));
-  if (world.score < shown.score || world.score - shown.score < 1) shown.score = world.score;
-  $('#score').textContent = Math.round(shown.score).toLocaleString();
-  const chain = $('#chain');
-  chain.style.opacity = world.chain > 0 ? '1' : '0';
-  chain.firstElementChild!.textContent = `x${world.mult}`;
-  (chain.lastElementChild as HTMLElement).style.setProperty('--left', `${(world.chainTimer / 5.5) * 100}%`);
-  waveTimer -= dt;
-  $('#wave').style.opacity = String(Math.max(0, Math.min(1, waveTimer * 2.5)) * (mode === 'play' ? 1 : 0));
-  const hurt = $('#hurt');
-  hurt.style.opacity = String(Math.max(0, Number(hurt.style.opacity) - dt * 1.8));
+let last = performance.now();
+function frame(now: number) {
+  const real = Math.min(0.05, Math.max(0.0005, (now - last) / 1000));
+  if (now - last < 200) watchSpeed((now - last) / 1000);
+  last = now;
+  sound.at(mode === 'pause' ? 'pause' : mode === 'over' || (mode === 'play' && world.player.dead) ? 'dead' : mode === 'play' ? 'play' : 'title');
+  if (mode !== 'play') sound.frame(world, false, undefined, real);
+  if (mode === 'title') {
+    view.stage.frame(shell.current === 'title' ? 'title' : 'sheet');
+    view.renderStage(real, reducedMotion());
+    if (shell.current === 'title' && now - touched > DEMO_AFTER) startDemo();
+    return;
+  }
+  if (mode === 'pause') { view.render(world, 0); return; }
+
+  let dt = real;
+  if (freeze > 0) { freeze -= real; dt *= 0.06; }
+  if (world.player.dead) {
+    slow = Math.min(1, slow + real * 0.35);
+    dt *= slow;
+    if (mode === 'play' && diedAt && now - diedAt > 1900) finish(true);
+    if (mode === 'demo' && now - diedAt > 2500) startDemo();
+  }
+  advance(controls.read(), dt);
+  view.render(world, dt);
+  if (mode !== 'play') return;
+  hud.frame(world, view, dt, 1000 / stats.ms);
+  hints.update(botPlays ? null : world, dt);
+  sound.frame(world, true, undefined, real);
 }
 
-// Drop resolution rather than frame rate on slower GPUs.
+// ---- Display ----
+
+// On Auto, drop resolution rather than frame rate on slower GPUs.
 let slowFrames = 0;
 export const stats = { ms: 16, frames: 0 };
 function watchSpeed(real: number) {
   stats.frames++;
   stats.ms += (real * 1000 - stats.ms) * 0.05;
   slowFrames = stats.ms > 21 ? slowFrames + 1 : 0;
-  if (slowFrames > 80 && pixelRatio() > 0.7) {
+  if (settings.resolution === 'auto' && slowFrames > 80 && pixelRatio() > 0.7) {
     quality *= 0.85;
     slowFrames = 0;
     sizeBuffer();
@@ -157,8 +209,16 @@ function watchSpeed(real: number) {
 }
 
 /** Read fresh each time: the display's scale changes when the window moves to another monitor. */
-const pixelRatio = () => Math.max(Math.min(devicePixelRatio, 1.5) * quality, 0.6);
+function pixelRatio() {
+  switch (settings.resolution) {
+    case 'high': return Math.min(devicePixelRatio, 2);
+    case 'balanced': return Math.min(devicePixelRatio, 1);
+    case 'fast': return Math.min(devicePixelRatio, 1) * 0.7;
+    default: return Math.max(Math.min(devicePixelRatio, 1.5) * quality, 0.6);
+  }
+}
 let guard: CanvasGuard | null = null;
+let ready = false;
 /** The only place the drawing buffer is sized, so no size reaches the screen without passing the guard. */
 function sizeBuffer() {
   const w = Math.max(1, Math.floor(innerWidth * pixelRatio())), h = Math.max(1, Math.floor(innerHeight * pixelRatio()));
@@ -174,74 +234,52 @@ function resize() {
   hud.resize(innerWidth, innerHeight, Math.min(devicePixelRatio, 2));
 }
 
-let last = performance.now();
-function frame(now: number) {
-  const real = Math.min(0.05, Math.max(0.0005, (now - last) / 1000));
-  if (now - last < 200) watchSpeed((now - last) / 1000);
-  last = now;
-  if (mode === 'pause') { view.render(world, 0); return; }
-
-  let dt = real;
-  if (freeze > 0) { freeze -= real; dt *= 0.06; }
-  if (world.player.dead) {
-    slow = Math.min(1, slow + real * 0.35);
-    dt *= slow;
-    if (mode === 'play' && now - overAt > 1500) endRun();
-    // The demo behind the title just starts over.
-    if (mode === 'title' && now - overAt > 2500) { world = new World(newSeed()); bot = new Bot(); slow = 1; view.load(world); }
-  }
-  advance(controls.read(), dt);
-  view.render(world, dt);
-  if (mode === 'play') {
-    hud.draw(world, view, dt, view.time);
-    hints.update(botPlays ? null : world);
-    sound.frame(world, true);
-  } else hud.clear();
-  updateStats(real);
-}
-
-$('#title').addEventListener('click', () => void launch());
-$('#over').addEventListener('click', () => { if (performance.now() - overAt > 400) void launch(); });
-$('#pause').addEventListener('click', (e) => {
-  if ((e.target as HTMLElement).closest('.small')) return;
-  void resume();
+let resolution = settings.resolution;
+onSettings((s) => {
+  sound.setLevels(s);
+  view.tune({ fov: s.fov, glow: s.glow, lens: s.lens, shake: reducedMotion() ? 0 : s.shake });
+  view.calm = reducedMotion();
+  document.documentElement.dataset.motion = reducedMotion() ? 'reduced' : 'full';
+  if (s.resolution !== resolution) { resolution = s.resolution; quality = 1; if (ready) sizeBuffer(); }
 });
-$('#quit').addEventListener('click', () => { endRun(); });
+
+// ---- Input that isn't flying ----
+
+for (const type of ['mousemove', 'mousedown', 'keydown'] as const) addEventListener(type, (e) => {
+  touched = performance.now();
+  // Browsers only allow sound after a click or key, so the first one also wakes the menu up.
+  if (type !== 'mousemove') sound.start();
+  // Anything ends the demo, and does nothing else: the click that wakes the menu shouldn't also press a button.
+  if (mode === 'demo') { e.preventDefault(); e.stopImmediatePropagation(); setMode('title'); }
+}, { capture: true });
 addEventListener('keydown', (e) => {
-  if (e.code === 'Backquote' && mode !== 'title') {
-    if (mode === 'play') setMode('pause');
+  if (e.code === 'Backquote' && (mode === 'play' || mode === 'pause')) {
+    if (mode === 'play') pause();
     if (tuner._hidden) tuner.show(); else tuner.hide();
     return;
   }
-  if (e.code !== 'Enter' && e.code !== 'Space') return;
-  if ((e.target as HTMLElement).tagName === 'BUTTON' || e.repeat) return;
-  if (mode === 'title') void launch();
-  else if (mode === 'over' && performance.now() - overAt > 700) void launch();
+  if (document.activeElement === document.body && shell.current && e.code === 'Escape') shell.back();
 });
 addEventListener('resize', resize);
-document.addEventListener('visibilitychange', () => { if (document.hidden && mode === 'play' && !botPlays) setMode('pause'); });
-
-const sens = $<HTMLInputElement>('#sens'), vol = $<HTMLInputElement>('#vol');
-sens.valueAsNumber = controls.sensitivity = store.get('sens', 1);
-vol.valueAsNumber = sound.volume = store.get('vol', 0.6);
-sens.addEventListener('input', () => store.set('sens', (controls.sensitivity = sens.valueAsNumber)));
-vol.addEventListener('input', () => { store.set('vol', vol.valueAsNumber); sound.setVolume(vol.valueAsNumber); });
+document.addEventListener('visibilitychange', () => { if (document.hidden && mode === 'play' && !botPlays) pause(); });
 
 try {
-  await renderer.init();
+  await Promise.all([renderer.init(), document.fonts.load("700 80px 'Saira Variable'"), document.fonts.load("700 14px 'B612'")]);
   if (!params.has('noguard')) guard = new CanvasGuard(renderer);
   sizeBuffer();
+  ready = true;
   resize();
   await view.init();
-  view.load(world);
+  view.renderStage(0, true);
   $('#loading').remove();
   setMode('title');
-  if (botPlays) void launch();
+  if (botPlays) void launch(params.has('daily'));
+  else shell.show('title');
   renderer.setAnimationLoop(frame);
 } catch (err) {
   console.error(err);
   $('#loading').textContent = "This browser couldn't start 3D graphics. Try a current version of Chrome, Edge or Firefox.";
 }
 
-// For checking the game from outside (scripts/shot.mjs).
-Object.assign(window, { shockfront: { get world() { return world; }, get mode() { return mode; }, get webgpu() { return (renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend === true; }, stats, get pixelRatio() { return pixelRatio(); }, get guard() { return guard; } } });
+// For checking the game from outside (scripts/shot.mjs, scripts/tour.mjs).
+Object.assign(window, { shockfront: { sound, get world() { return world; }, get mode() { return mode; }, get screen() { return shell.current; }, get webgpu() { return (renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend === true; }, stats, get pixelRatio() { return pixelRatio(); }, get guard() { return guard; } } });

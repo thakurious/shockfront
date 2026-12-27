@@ -125,7 +125,7 @@ export function hulkHull(seed: number): THREE.BufferGeometry {
   return join(parts);
 }
 
-export function moduleGeometry(kind: Exclude<ModuleKind, 'core'>): THREE.BufferGeometry {
+export function moduleGeometry(kind: Exclude<ModuleKind, 'core' | 'emitter'>): THREE.BufferGeometry {
   const c = kind === 'plate' ? COL.threat : COL[kind];
   switch (kind) {
     case 'flak': return join([
@@ -156,6 +156,23 @@ export function moduleGeometry(kind: Exclude<ModuleKind, 'core'>): THREE.BufferG
       piece(box(1.5, 0.14, 4), { at: [0, 0, 0.6], glow: [0.9, 0.2, 0.08] }),
     ]);
   }
+}
+
+/** A jump ring: a cradle of heavy segments around an opening 48 units across. Faces along Z. */
+export function gateGeometry(radius: number): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [], n = 14;
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2, x = Math.cos(a), y = Math.sin(a), rot: [number, number, number] = [0, 0, a], big = i % 2 === 0, at = (r: number, z = 0): [number, number, number] => [x * r, y * r, z];
+    parts.push(
+      piece(box(big ? 4.6 : 3, radius * 0.4, big ? 7 : 4.5), { at: at(radius + 3.4), rot, paint: big ? PAINT.hull : PAINT.dark }),
+      piece(box(0.35, radius * 0.32, 1.1), { at: at(radius + 0.9), rot, glow: [0.4, 1.3, 1.6] }),
+    );
+    if (big) parts.push(
+      piece(box(5.5, 2.4, 3), { at: at(radius + 7.5), rot, paint: PAINT.rust }),
+      piece(box(1.1, 4, 9), { at: at(radius + 5.4), rot, paint: PAINT.steel }),
+    );
+  }
+  return join(parts);
 }
 
 export function chunkGeometry(): THREE.BufferGeometry {

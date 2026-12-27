@@ -1,7 +1,7 @@
 import { Vector3 } from 'three';
 import { T } from '../tuning';
-import type { Body, Enemy, Input, Mine, Module, WeaponKind } from './types';
-import { segHit, type World } from './world';
+import type { Body, Enemy, Input, Mine, Module, Slot, WeaponKind } from './types';
+import { segHit, shove, type World } from './world';
 
 const a = new Vector3();
 const b = new Vector3();
@@ -9,30 +9,42 @@ const c = new Vector3();
 const dir = new Vector3();
 const muzzle = new Vector3();
 
+/** How far each mount sits from the centreline. */
+const SIDE = [-1.4, 1.4, -2.7, 2.7];
+
+export const isHot = (s: Slot) => s.heat >= T.heat.hot;
+
 const muzzlePos = (w: World, side = 0) =>
   muzzle.copy(w.player.pos).addScaledVector(w.fwd, 3).addScaledVector(w.right, side);
 
+export interface MountPlan { slot: number; action: 'mount' | 'refill' | 'replace' }
+
+/** Where a weapon of this kind would go, or null if every mount is busy. The HUD shows the same answer before it happens. */
+export function planMount(slots: readonly (Slot | null)[], kind: WeaponKind): MountPlan | null {
+  const free = slots.findIndex((s) => s === null);
+  if (free >= 0) return { slot: free, action: 'mount' };
+  const same = slots.findIndex((s) => s!.kind === kind && s!.ammo < s!.max);
+  if (same >= 0) return { slot: same, action: 'refill' };
+  // A burnt-out weapon is thrown clear to make room for the fresh one.
+  const spent = slots.findIndex((s) => s!.ammo <= 0);
+  return spent >= 0 ? { slot: spent, action: 'replace' } : null;
+}
+
+export const mountShots = (kind: WeaponKind, charge: number) => Math.max(1, Math.round(T[kind].ammo * charge));
+
 /** Put a torn-off weapon to use. Returns false if there's nowhere for it to go. */
 export function equip(w: World, o: Body): boolean {
-  const kind = o.weapon!, slots = w.player.slots, max = T[kind].ammo;
-  let i = slots.findIndex((s) => s === null);
-  const ammo = Math.max(1, Math.round(max * o.charge));
-  if (i < 0) {
-    i = slots.findIndex((s) => s!.kind === kind && s!.ammo < s!.max);
-    if (i < 0) {
-      // A burnt-out weapon is thrown clear to make room for the fresh one.
-      i = slots.findIndex((s) => s!.ammo <= 0);
-      if (i < 0) return false;
-      throwSlot(w, i);
-    }
-  }
-  const same = slots[i];
-  slots[i] = same
+  const kind = o.weapon!, slots = w.player.slots, max = T[kind].ammo, ammo = mountShots(kind, o.charge);
+  const plan = planMount(slots, kind);
+  if (!plan) return false;
+  if (plan.action === 'replace') throwSlot(w, plan.slot);
+  const same = slots[plan.slot];
+  slots[plan.slot] = same
     ? { ...same, ammo: Math.min(max, same.ammo + ammo) }
-    : { kind, ammo, max, cooldown: 0.15, charge: 0 };
+    : { kind, ammo, max, cooldown: 0.15, charge: 0, heat: 0 };
   o.dead = true;
   o.held = false;
-  w.emit({ t: 'equip', kind, slot: i });
+  w.emit({ t: 'equip', kind, slot: plan.slot });
   return true;
 }
 
@@ -51,23 +63,26 @@ export function throwBody(w: World, o: Body, bomb: boolean) {
 function throwSlot(w: World, i: number) {
   const s = w.player.slots[i]!;
   w.player.slots[i] = null;
-  const o = w.addBody(s.kind, muzzlePos(w, i ? 2 : -2), w.player.vel, 1.6, 3);
+  const o = w.addBody(s.kind, muzzlePos(w, SIDE[i]), w.player.vel, 1.6, 3);
   throwBody(w, o, true);
 }
 
 export function updateWeapons(w: World, input: Input, dt: number) {
   const p = w.player;
   p.quiet = Math.max(0, p.quiet - dt);
-  for (let i = 0; i < 2; i++) {
+  for (let i = 0; i < p.slots.length; i++) {
     const s = p.slots[i];
     if (!s) continue;
+    // Guns cool to whatever the space around them is, and it isn't cold near the front.
+    const ambient = w.heat * T.heat.ambient;
+    s.heat = s.heat > ambient ? Math.max(ambient, s.heat - T.heat.cool * dt) : Math.min(ambient, s.heat + T.heat.warm * dt);
     s.cooldown = Math.max(0, s.cooldown - dt);
     const held = input.fire[i], pressed = held && !w.prev.fire[i], released = !held && w.prev.fire[i];
     if (s.ammo <= 0) {
       if (pressed) { throwSlot(w, i); p.quiet = 0.25; }
       continue;
     }
-    const side = i ? 1.4 : -1.4;
+    const side = SIDE[i], hot = isHot(s), boost = hot ? T.heat.damage : 1;
     let fired = false;
     if (s.kind === 'rail') {
       if (held && s.cooldown <= 0) {
@@ -77,7 +92,7 @@ export function updateWeapons(w: World, input: Input, dt: number) {
         const from = muzzlePos(w, side).clone();
         const pick = w.pickModule(T.aim.railAssistDeg, T.rail.length);
         dir.subVectors(pick ? pick.module.world : w.aimPoint(a), from).normalize();
-        fireRail(w, from, dir, 0, s.charge);
+        fireRail(w, from, dir, 0, s.charge, boost);
         p.vel.addScaledVector(w.fwd, -T.rail.recoil * s.charge);
         s.cooldown = 0.25;
         s.charge = 0;
@@ -87,20 +102,22 @@ export function updateWeapons(w: World, input: Input, dt: number) {
       if (s.kind === 'flak') {
         const from = muzzlePos(w, side).clone();
         dir.subVectors(w.aimPoint(a), from).normalize();
-        fireFlak(w, from, dir, p.vel, 0);
+        fireFlak(w, from, dir, p.vel, 0, boost);
         p.vel.addScaledVector(w.fwd, -T.flak.recoil);
         s.cooldown = T.flak.cooldown;
       } else {
         const from = muzzlePos(w, side).clone();
         dir.subVectors(w.aimPoint(a), from).normalize();
-        launchMine(w, from, a.copy(dir).multiplyScalar(T.mine.speed).addScaledVector(p.vel, 0.6), 0);
+        launchMine(w, from, a.copy(dir).multiplyScalar(T.mine.speed).addScaledVector(p.vel, 0.6), 0, boost);
         s.cooldown = T.mine.cooldown;
       }
       fired = true;
     }
     if (fired) {
       p.quiet = 0.25;
-      if (--s.ammo <= 0) {
+      s.heat = Math.min(1, s.heat + T.heat[s.kind]);
+      s.ammo = Math.max(0, s.ammo - (hot ? 2 : 1));
+      if (s.ammo <= 0) {
         s.charge = 0;
         w.emit({ t: 'critical', slot: i });
       }
@@ -131,15 +148,15 @@ export function firePulse(w: World, input: Input, dt: number) {
   w.emit({ t: 'pulse', pos: from.clone(), dir: dir.clone() });
 }
 
-export function fireFlak(w: World, from: Vector3, d: Vector3, inherit: Vector3, owner: number) {
+export function fireFlak(w: World, from: Vector3, d: Vector3, inherit: Vector3, owner: number, boost = 1, o?: { pellets: number; speed: number; life: number; spread: number }) {
   const f = T.flak, r = T.raider, mine = owner === 0;
-  const count = mine ? f.pellets : r.pellets, spread = mine ? f.spread : r.spread, speed = mine ? f.speed : r.pelletSpeed * (1 + 0.45 * w.threat);
+  const count = o?.pellets ?? (mine ? f.pellets : r.pellets), spread = o?.spread ?? (mine ? f.spread : r.spread), speed = o?.speed ?? (mine ? f.speed : r.pelletSpeed * (1 + 0.45 * w.threat));
   for (let i = 0; i < count; i++) {
     w.randomDir(c).multiplyScalar(spread * Math.sqrt(w.rng.next())).add(d).normalize();
     w.shots.push({
       pos: from.clone(), vel: c.clone().multiplyScalar(speed * w.rng.range(0.9, 1.1)).addScaledVector(inherit, mine ? 1 : 0.35),
-      life: (mine ? f.life : r.pelletLife) * w.rng.range(0.85, 1.15),
-      damage: mine ? f.damage : r.pelletDamage, owner, kind: 'pellet', target: null,
+      life: (o?.life ?? (mine ? f.life : r.pelletLife)) * w.rng.range(0.85, 1.15),
+      damage: mine ? f.damage * boost : r.pelletDamage, owner, kind: 'pellet', target: null,
     });
   }
   if (mine) {
@@ -154,11 +171,12 @@ export function fireFlak(w: World, from: Vector3, d: Vector3, inherit: Vector3, 
       }
     }
   }
-  w.emit({ t: 'flak', pos: from.clone(), dir: d.clone(), owner });
+  w.emit({ t: 'flak', pos: from.clone(), dir: d.clone(), owner, hot: boost > 1 });
 }
 
 /** Walks the shot forward in short segments so gravity mines can bend it. */
-export function fireRail(w: World, from: Vector3, d: Vector3, owner: number, power: number) {
+export function fireRail(w: World, from: Vector3, d: Vector3, owner: number, power: number, boost = 1) {
+  w.hullHits.clear();
   const step = 6, path = [from.clone()], heading = d.clone(), at = from.clone(), next = new Vector3();
   const hit = new Set<Module | Body | 'player'>();
   for (let i = 0; i < T.rail.length / step; i++) {
@@ -170,20 +188,23 @@ export function fireRail(w: World, from: Vector3, d: Vector3, owner: number, pow
     }
     heading.normalize();
     next.copy(at).addScaledVector(heading, step);
-    let stop = 2;
+    let stop = 2, wall = 0;
     for (const r of w.asteroids) {
       const t = segHit(at, next, r.pos, r.radius);
       if (t >= 0) stop = Math.min(stop, t);
     }
     for (const e of w.enemies) {
-      if (e.dead || e.id === owner || segHit(at, next, e.pos, e.radius + 4) < 0) continue;
+      if (e.dead || e.id === owner || segHit(at, next, e.pos, e.reach + 4) < 0) continue;
       for (const m of [...e.modules]) {
-        if (hit.has(m) || segHit(at, next, m.world, m.radius + T.rail.width) < 0) continue;
+        const into = segHit(at, next, m.world, m.radius + T.rail.width);
+        if (hit.has(m) || into < 0) continue;
         hit.add(m);
-        w.emit({ t: 'spark', pos: m.world.clone(), dir: heading.clone(), kind: 'hull' });
-        w.hitModule(e, m, T.rail.damage * power, owner === 0, 'rail');
-        e.vel.addScaledVector(heading, e.type === 'raider' ? 25 : 4);
+        w.emit({ t: 'spark', pos: at.clone().lerp(next, into), dir: heading.clone().negate(), kind: 'hull', on: e.id, by: 'rail', mine: owner === 0 });
+        w.hitModule(e, m, T.rail.damage * power * boost, owner === 0, 'rail');
+        e.vel.addScaledVector(heading, shove(e, 25, 4));
       }
+      // A great hull stops it dead.
+      for (const b of e.hull ?? []) { const t = segHit(at, next, b.world, b.r * 0.9); if (t < 0 || t >= stop) continue; stop = t; wall = e.id; if (!w.hullHits.has(e.id)) { w.hullHits.add(e.id); w.hitModule(e, e.modules.find((m) => m.kind === 'core')!, T.rail.damage * power * boost * 0.35, owner === 0, 'rail'); } }
     }
     for (const o of w.bodies) {
       if (o.dead || o.held || hit.has(o) || segHit(at, next, o.pos, o.radius + 0.6) < 0) continue;
@@ -192,22 +213,22 @@ export function fireRail(w: World, from: Vector3, d: Vector3, owner: number, pow
     }
     if (owner !== 0 && !hit.has('player') && segHit(at, next, w.player.pos, T.player.radius + 0.5) >= 0) {
       hit.add('player');
-      w.hurtPlayer(T.hulk.railDamage, from);
+      w.hurtPlayer(T.hulk.railDamage * power, from, 'rail');
     }
     if (stop <= 1) {
       at.lerp(next, stop);
       path.push(at.clone());
-      w.emit({ t: 'spark', pos: at.clone(), dir: heading.clone().negate(), kind: 'rock' });
+      w.emit({ t: 'spark', pos: at.clone(), dir: heading.clone().negate(), kind: wall ? 'hull' : 'rock', on: wall || undefined, by: 'rail', mine: owner === 0 });
       break;
     }
     at.copy(next);
     path.push(at.clone());
   }
-  w.emit({ t: 'rail', path, owner, power });
+  w.emit({ t: 'rail', path, owner, power, hot: boost > 1 });
 }
 
-export function launchMine(w: World, from: Vector3, vel: Vector3, owner: number) {
-  w.mines.push({ id: w.nextId++, pos: from.clone(), vel: vel.clone(), owner, arm: T.mine.arm, life: T.mine.life, dead: false });
+export function launchMine(w: World, from: Vector3, vel: Vector3, owner: number, power = 1) {
+  w.mines.push({ id: w.nextId++, pos: from.clone(), vel: vel.clone(), owner, arm: T.mine.arm, power, life: T.mine.life, dead: false });
   w.emit({ t: 'mineLaunch', pos: from.clone(), owner });
 }
 
@@ -218,7 +239,7 @@ export function updateMines(w: World, dt: number) {
     const d = a.length();
     if (d > g.radius || d < 0.01) return;
     // Stronger towards the middle, capped so nothing gets flung to infinity.
-    vel.addScaledVector(a.divideScalar(d), Math.min(260, (g.pull / Math.max(d, 8)) * (1 - d / g.radius)) * k * dt);
+    vel.addScaledVector(a.divideScalar(d), Math.min(260, (g.pull / Math.max(d, 8)) * (1 - d / g.radius)) * k * m.power * dt);
   };
   for (const m of w.mines) {
     if (m.dead) continue;
@@ -233,13 +254,13 @@ export function updateMines(w: World, dt: number) {
     }
     m.vel.multiplyScalar(Math.exp(-3 * dt));
     m.life -= dt;
-    for (const e of w.enemies) if (!e.dead && e.id !== m.owner) pull(m, e.pos, e.vel, e.type === 'raider' ? 1.5 : 0.35);
+    for (const e of w.enemies) if (!e.dead && e.id !== m.owner) pull(m, e.pos, e.vel, shove(e, 1.5, 0.35));
     for (const o of w.bodies) if (!o.held) pull(m, o.pos, o.vel, 1);
     for (const s of w.shots) if (s.owner !== m.owner) pull(m, s.pos, s.vel, 2.2);
     if (m.owner !== 0 && !w.player.dead) pull(m, w.player.pos, w.player.vel, 0.55);
     if (m.life <= 0) {
       m.dead = true;
-      w.blast(m.pos, g.blastRadius, g.blast, m.owner === 0, 'mine');
+      w.blast(m.pos, g.blastRadius, g.blast * m.power, m.owner === 0, 'mine');
     }
   }
 }
@@ -260,7 +281,7 @@ export function updateShots(w: World, dt: number) {
       if (h >= 0 && h < t) { t = h; rock = true; }
     }
     for (const e of w.enemies) {
-      if (e.dead || e.id === s.owner || segHit(s.pos, b, e.pos, e.radius + 2) < 0) continue;
+      if (e.dead || e.id === s.owner || segHit(s.pos, b, e.pos, e.reach + 2) < 0) continue;
       // Guided pulses only touch the part you picked, so the hull never soaks up shots meant for its gun.
       const only = s.kind === 'pulse' && s.target && e.modules.includes(s.target) ? s.target : null;
       for (const m of e.modules) {
@@ -268,6 +289,8 @@ export function updateShots(w: World, dt: number) {
         const h = segHit(s.pos, b, m.world, m.radius + 0.35);
         if (h >= 0 && h < t) { t = h; enemy = e; module = m; rock = false; }
       }
+      // Guided pulses go for the part you picked; anything else spends itself on the plating.
+      if (!only) for (const o of e.hull ?? []) { const h = segHit(s.pos, b, o.world, o.r * 0.95); if (h >= 0 && h < t) { t = h; enemy = e; module = null; rock = false; } }
     }
     for (const o of w.bodies) {
       if (o.dead || o.held || o.weapon || o.thrown > 0) continue;
@@ -282,12 +305,11 @@ export function updateShots(w: World, dt: number) {
     s.pos.lerp(b, t);
     s.life = 0;
     dir.copy(s.vel).normalize().negate();
-    if (player) w.hurtPlayer(s.damage, c.copy(s.pos).addScaledVector(dir, 20));
+    if (player) w.hurtPlayer(s.damage, c.copy(s.pos).addScaledVector(dir, 20), 'flak');
     else if (enemy && module) w.hitModule(enemy, module, s.damage, s.owner === 0, s.kind);
+    else if (enemy) w.hitModule(enemy, enemy.modules.find((m) => m.kind === 'core')!, s.damage * 0.12, s.owner === 0, s.kind);
     else if (body) body.vel.addScaledVector(s.vel, 0.02);
-    w.emit({ t: 'spark', pos: s.pos.clone(), dir: dir.clone(), kind: rock || body ? 'rock' : player ? 'shield' : 'hull' });
+    w.emit({ t: 'spark', pos: s.pos.clone(), dir: dir.clone(), kind: rock || body ? 'rock' : player ? 'shield' : 'hull', on: enemy?.id, by: s.kind, mine: s.owner === 0 });
   }
   w.shots = w.shots.filter((s) => s.life > 0);
 }
-
-export const WEAPON_NAMES: Record<WeaponKind, string> = { rail: 'RAILGUN', flak: 'FLAK', mine: 'GRAV MINE' };

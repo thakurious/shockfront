@@ -1,0 +1,532 @@
+import { Quaternion, Vector3 } from 'three';
+import { ARRIVE, KIND, spawnEnemy } from './enemies';
+import { HELM, Helm } from './helm';
+import { shapeOf } from './rockShape';
+import type { SectorDef, SectorKind } from './sectors';
+import { ballsOf, distToHulk, KM, REGIONS, rigAt, Space, STAR, type Region, type Planet, type RegionKind, type Rock, type Site } from './space';
+import type { Asteroid, Enemy, EnemyType, HurtCause, Input, Slot, WeaponKind } from './types';
+import { T } from '../tuning';
+import { approach, World } from './world';
+
+/** Numbers for open space, kept apart from the corridor game's. */
+export const O = {
+  travel: { speed: 2200, spool: 1.3, spoolFight: 2.6, /** With a great ship close enough to foul the drive. */ spoolJammed: 6.5, jamRange: 1500, grip: 1.5, brake: 0.42, dropAt: 420, exitSpeed: 120, ambushAfter: 14 },
+  /**
+   * The front never stops and never gives up: the further ahead you get, the faster it closes, so running buys
+   * minutes, not safety. Close in it's slower than you are, which is what makes staying a choice.
+   */
+  front: { radius: 640 * KM, gap: 230 * KM, speed: 38, chase: 0.0125, perMinute: 0.02, burnRange: 170, riskFar: 6000, riskMid: 2400, riskNear: 800, heatFrom: 130 * KM, heatFull: 330 },
+  wave: { speed: 3400, first: 24, every: 46, spread: 16, push: 34 },
+  fight: { hunt: 48, huntSpread: 25, budget: 1.3, perMinute: 0.34, maxAlive: 14, leash: 2600 },
+  /** Named ships: when the first one finds you, how often after that, and how far you must run to lose one. */
+  capital: { first: 9.5 * 60, every: 460, spread: 60, stand: [820, 1000], leash: 6500, mend: 1 },
+  see: 330 * KM,
+};
+
+/** Who comes, once the run is old enough for them. The further on, the odder the company. */
+const FROM: Record<Exclude<EnemyType, 'capital'>, number> = { raider: 0, lancer: 2.2, sapper: 4, hulk: 3, warden: 6 };
+/** Each region has its own sort: minelayers where you can't see far, long guns where you can, heavies round the dead fleets. */
+const LOCALS: Partial<Record<RegionKind, Partial<Record<EnemyType, number>>>> = {
+  dust: { sapper: 2.6, lancer: 0.4 }, canyon: { sapper: 2.2, lancer: 0.5 }, ice: { lancer: 2.4 }, rings: { lancer: 2 }, yard: { hulk: 2, warden: 2 },
+};
+
+const clamp = (x: number, most: number) => Math.max(-most, Math.min(most, x));
+const a = new Vector3(), b = new Vector3(), c = new Vector3(), q = new Quaternion();
+const PLACE: SectorDef = { name: 'Open space', gain: '', risk: '', rocks: 0, wrecks: 0, guns: 0, ships: 1, hulks: 0.4, front: 1, score: 1, drive: 0, hull: 0 };
+/** A run put away for later. Space itself needs only its seed; this is everything that has happened in it since. */
+export interface SavedRun {
+  v: 1; seed: number; rng: number; time: number; score: number; kills: number; rips: number; group: number; met: number;
+  at: number[]; vel: number[]; quat: number[]; throttle: number; shield: number; hull: number; slots: (Slot | null)[];
+  radius: number; waves: number[]; nextWave: number; hunt: number; nextCapital: number;
+  /** How much of a fight was going on. It finds you again. */
+  owed: number;
+  found: string[]; armed: string[]; loose: { kind: WeaponKind; at: number[]; life: number; charge: number }[];
+}
+interface Solid extends Asteroid { rock: Rock | null }
+
+/**
+ * The same ship, guns, tether and enemies, in a space with no walls. Positions near the player stay small numbers;
+ * `origin` says where that neighbourhood is, and moves along with you.
+ */
+export class OpenWorld extends World {
+  readonly space: Space;
+  readonly origin = new Vector3();
+  /** Where the star was, and how far from there the front has come. */
+  readonly star: Vector3;
+  radius = O.front.radius;
+  sites: Site[] = [];
+  planets: Planet[] = [];
+  strays: Rock[] = [];
+  place: Site | null = null;
+  /** The nearest regions, closest first. You're in the first. */
+  regions: Region[] = [];
+  private seen = '';
+  travel: 'off' | 'spool' | 'on' = 'off';
+  travelTime = 0;
+  /** Distance of each pressure wave from the star. */
+  waves: number[] = [];
+  private nextWave = O.wave.first;
+  private hunt = 40;
+  /** The ship's attitude and everything that changes it. */
+  readonly helm = new Helm();
+  /** What the pilot feels, u/s² in the ship's frame: x right, y up, z back. */
+  readonly felt = new Vector3();
+  private kick = 0;
+  private pending = 0;
+  private scan = 0;
+  private wasTravel = false;
+  private readonly found = new Set<string>();
+  private readonly armed = new Set<string>();
+  /** The place whose guard you're fighting. */
+  private guarding: Site | null = null;
+  private nextCapital = O.capital.first;
+  /** Named ships met so far. */
+  met = 0;
+
+  constructor(seed = 1) {
+    super(seed);
+    this.space = new Space(seed);
+    this.star = STAR.clone();
+    this.enemies = []; this.bodies = []; this.events = []; this.gates = [];
+    this.sector = 1;
+    this.look();
+  }
+
+  /** Put the run away. */
+  save(): SavedRun {
+    const p = this.player, live = this.enemies.filter((e) => !e.dead), great = live.some((e) => e.capital);
+    return {
+      v: 1, seed: this.seed, rng: this.rng.state, time: this.time, score: this.score, kills: this.kills, rips: this.rips, group: this.group, met: this.met,
+      at: this.abs(p.pos, a).toArray(), vel: p.vel.toArray(), quat: this.helm.quat.toArray(), throttle: this.helm.throttle, shield: p.shield, hull: p.hull, slots: p.slots.map((s) => s && { ...s }),
+      radius: this.radius, waves: [...this.waves], nextWave: this.nextWave, hunt: this.hunt, nextCapital: great ? this.time + 25 : this.nextCapital,
+      owed: live.reduce((n, e) => n + (e.capital ? 0 : KIND[e.type].cost), 0) || this.owed,
+      found: [...this.found], armed: [...this.armed],
+      loose: this.bodies.filter((o) => o.weapon && !o.dead && !o.bomb).map((o) => ({ kind: o.weapon!, at: this.abs(o.pos, a).toArray(), life: o.life, charge: o.charge })),
+    };
+  }
+
+  /** Take it up again, exactly where it was. */
+  static resume(s: SavedRun): OpenWorld {
+    const w = new OpenWorld(s.seed), p = w.player;
+    w.rng.state = s.rng;
+    Object.assign(w, { time: s.time, score: s.score, kills: s.kills, rips: s.rips, group: s.group, met: s.met, radius: s.radius, waves: [...s.waves], nextWave: s.nextWave, nextCapital: s.nextCapital });
+    w.hunt = s.owed ? 7 : Math.max(7, s.hunt);
+    w.owed = s.owed;
+    w.origin.fromArray(s.at);
+    p.pos.set(0, 0, 0); p.vel.fromArray(s.vel).clampLength(0, O.travel.exitSpeed);
+    p.shield = s.shield; p.hull = s.hull; p.slots = s.slots.map((x) => x && { ...x }) as typeof p.slots;
+    w.helm.quat.fromArray(s.quat).normalize(); w.helm.throttle = clamp(s.throttle, 1);
+    for (const id of s.found) w.found.add(id);
+    for (const id of s.armed) w.armed.add(id);
+    for (const o of s.loose) w.addBody(o.kind, a.fromArray(o.at).sub(w.origin), b.set(0, 0, 0), 1.6, o.life, o.kind, o.charge);
+    w.updateAim();
+    w.look();
+    for (const x of w.sites) x.visited = w.found.has(x.id);
+    w.events = [];
+    return w;
+  }
+  private owed = 0;
+
+  /** Open space has no sectors; the base class only needs this not to build one. */
+  override enterSector(_kind: SectorKind) { this.asteroids = []; }
+  override get def(): SectorDef { return { ...PLACE, name: this.place?.name ?? PLACE.name }; }
+  override get threat() { return Math.min(1, this.time / (25 * 60)); }
+  override outside() { return -1e9; }
+  override charge() {}
+  protected override checkGates() {}
+
+  abs(p: Vector3, out: Vector3) { return out.copy(p).add(this.origin); }
+  override away(p: Vector3, out: Vector3) { return out.copy(p).add(this.origin).sub(this.star).normalize(); }
+  override gapTo(p: Vector3) { return this.star ? Math.hypot(p.x + this.origin.x - this.star.x, p.y + this.origin.y - this.star.y, p.z + this.origin.z - this.star.z) - this.radius : 1e9; }
+  gapAt(p: Vector3) { return p.distanceTo(this.star) - this.radius; }
+  override get burnRange() { return O.front.burnRange; }
+  override get frontSpeed() { const f = O.front; return (f.speed + f.chase * Math.max(0, this.gap)) * (1 + f.perMinute * (this.time / 60)); }
+  /** Distances here span five orders of magnitude, so closeness is felt on a log scale. */
+  override get heat() { const f = O.front; return Math.min(1, Math.max(0, 1 - Math.log(Math.max(1, this.gap) / f.heatFull) / Math.log(f.heatFrom / f.heatFull))); }
+  override get risk() { const g = this.gap, f = O.front; return 1 + Number(g < f.riskFar) + Number(g < f.riskMid) + Number(g < f.riskNear); }
+
+  override step(input: Input, dt: number) {
+    this.updateTravel(input, dt);
+    this.wasTravel = !!input.travel;
+    const busy = this.travel === 'on';
+    super.step(busy ? { ...input, fire: [false, false, false, false], tether: false, dash: false, drift: false } : input, dt);
+    // Big guns push the ship round as well as back.
+    for (const e of this.events) if ((e.t === 'flak' || e.t === 'rail') && e.owner === 0) this.helm.rate.x += e.t === 'rail' ? 0.3 * e.power : 0.16;
+    if ((this.scan -= dt) <= 0) { this.scan = 0.25; this.look(); }
+    if (this.player.pos.lengthSq() > 2400 ** 2) this.recentre();
+  }
+
+  // ---- Getting around ----
+
+  override get heavy() { return true; }
+
+  protected override steer(input: Input, dt: number) {
+    const p = this.player, h = this.helm;
+    h.steer(-input.dYaw, input.dPitch, input.roll ?? 0, p.vel.length(), { sliding: p.drifting || this.tether.mode === 'swing', travel: this.travel === 'on' }, dt);
+    if (input.throttle !== undefined) h.throttle = clamp(input.throttle, 1); else if (this.travel !== 'on') h.lever(input.forward, dt);
+  }
+
+  /** Point the ship somewhere at once, hands off. */
+  face(yaw: number, pitch: number) { this.helm.face(yaw, pitch); this.updateAim(); }
+
+  override updateAim() {
+    // The base class asks once before this ship has a helm.
+    if (!this.helm) { super.updateAim(); return; }
+    const { quat, stick } = this.helm, p = this.player, l = HELM.lead;
+    this.fwd.set(0, 0, -1).applyQuaternion(quat); this.right.set(1, 0, 0).applyQuaternion(quat); this.up.set(0, 1, 0).applyQuaternion(quat);
+    // The guns follow the pilot's hand; the nose is on its way there.
+    this.aim.copy(this.fwd).addScaledVector(this.right, Math.tan(stick.x * l.x)).addScaledVector(this.up, Math.tan(stick.y * l.y)).normalize();
+    this.eye.copy(p.pos).addScaledVector(this.up, 3.4);
+    p.yaw = Math.atan2(-this.fwd.x, -this.fwd.z); p.pitch = Math.asin(clamp(this.fwd.y, 1));
+  }
+
+  /** Keep the aim on the target. The ship rolls and pulls after it by itself, and the stick centres as the nose arrives. */
+  override steerTo(out: Input, dir: Vector3, missX: number, missY: number, most: number, gain: number) {
+    const s = this.helm.stick, l = HELM.lead, x = dir.dot(this.right), y = dir.dot(this.up), z = dir.dot(this.fwd), side = Math.hypot(x, y) || 1, off = Math.atan2(side, z);
+    let sx = ((x / side) * off - missX) / l.x, sy = ((y / side) * off + missY) / l.y;
+    const far = Math.hypot(sx, sy);
+    if (far > 1) { sx /= far; sy /= far; }
+    out.dYaw = clamp(-(sx - s.x) * HELM.throw * gain, most);
+    out.dPitch = clamp((sy - s.y) * HELM.throw * gain, most);
+  }
+
+  override hurtPlayer(amount: number, from: Vector3, cause: HurtCause) {
+    const p = this.player, was = p.shield + p.hull * 1000;
+    super.hurtPlayer(amount, from, cause);
+    if (p.shield + p.hull * 1000 !== was && cause !== 'front') this.jolt(from, Math.min(1.1, 0.2 + amount * 0.016) * (p.shield > 0 ? 0.6 : 1));
+  }
+  private jolt(from: Vector3, much: number) { this.helm.jolt(a.subVectors(from, this.player.pos).normalize().applyQuaternion(q.copy(this.helm.quat).invert()), much); }
+
+  private updateTravel(input: Input, dt: number) {
+    const p = this.player, t = O.travel, press = !!input.travel && !this.wasTravel;
+    if (p.dead) { this.travel = 'off'; return; }
+    if (press) {
+      if (this.travel === 'off') { this.setTravel('spool'); if (this.tether.mode === 'swing') this.tether.mode = 'idle'; } else this.setTravel('off');
+    }
+    if (this.travel === 'off') return;
+    this.travelTime += dt;
+    if (this.travel === 'spool') {
+      const near = this.enemies.some((e) => !e.dead && e.pos.distanceToSquared(p.pos) < 520 ** 2);
+      if (this.travelTime > (this.jammed ? t.spoolJammed : near ? t.spoolFight : t.spool)) this.setTravel('on');
+    }
+  }
+
+  /** A great ship nearby makes the burn slow to light. */
+  get jammed() { return this.enemies.some((e) => !!e.hull && !e.dead && e.pos.distanceTo(this.player.pos) < O.travel.jamRange); }
+
+  private setTravel(state: 'off' | 'spool' | 'on', why: 'you' | 'near' | 'hit' | 'ambush' = 'you') {
+    if (this.travel === 'on' && state === 'off') this.player.vel.setLength(Math.min(this.player.vel.length(), O.travel.exitSpeed));
+    this.travel = state;
+    this.travelTime = 0;
+    this.emit({ t: 'travel', state, why });
+  }
+
+  protected override updateFlight(input: Input, dt: number) {
+    const p = this.player, was = b.copy(p.vel).clone();
+    p.grace = Math.max(0, p.grace - dt);
+    p.dashCd = Math.max(0, p.dashCd - dt);
+    if (this.travel === 'on') this.cross(dt); else this.thrust(input, dt);
+    p.pos.addScaledVector(p.vel, dt);
+    const hits = this.events.length;
+    this.bumpRocks();
+    this.bumpHulls();
+    for (const e of this.events.slice(hits)) if (e.t === 'impact') this.jolt(e.pos, Math.min(1.4, was.length() * 0.02));
+    this.felt.subVectors(p.vel, was).divideScalar(Math.max(dt, 1e-4)).applyQuaternion(q.copy(this.helm.quat).invert());
+  }
+
+  /** Great ships are as solid as rocks, and moving. */
+  private bumpHulls() {
+    const p = this.player;
+    for (const e of this.enemies) for (const h of e.hull ?? []) {
+      a.subVectors(p.pos, h.world);
+      const d = a.length(), min = h.r + 1.6;
+      if (d >= min) continue;
+      a.divideScalar(d || 1);
+      p.pos.copy(h.world).addScaledVector(a, min);
+      const into = -c.subVectors(p.vel, e.vel).dot(a);
+      if (into <= 0) continue;
+      p.vel.addScaledVector(a, into * 1.4);
+      this.emit({ t: 'spark', pos: p.pos.clone().addScaledVector(a, -1.6), dir: a.clone(), kind: 'hull' });
+      if (into > 38) this.hurtPlayer(into * 0.28, h.world, 'rock');
+    }
+  }
+
+  /** Fighting speed. The computer fires the thrusters to bring the ship's path round to its nose, as hard as they can and no harder. */
+  private thrust(input: Input, dt: number) {
+    const p = this.player, h = this.helm, H = HELM, swinging = this.tether.mode === 'swing', side = input.strafe, rise = input.rise ?? 0;
+    if (input.dash && !this.prev.dash && p.dashCd <= 0) {
+      p.dashDir.copy(this.fwd).multiplyScalar(input.forward).addScaledVector(this.right, side).addScaledVector(this.up, rise);
+      if (p.dashDir.lengthSq() < 0.01) p.dashDir.copy(this.fwd);
+      p.dashDir.normalize();
+      p.dashTime = H.boost.time;
+      p.dashCd = H.boost.cooldown;
+      this.emit({ t: 'dash', pos: p.pos.clone(), dir: p.dashDir.clone() });
+    }
+    if (input.drift && !p.drifting) this.emit({ t: 'driftStart' });
+    if (!input.drift && p.drifting) {
+      // Coming out of a slide, the main engine burns the whole charge along the nose.
+      if (p.driftCharge > 0.3) { this.kick = p.driftCharge; this.emit({ t: 'driftKick', power: p.driftCharge }); }
+      p.driftCharge = 0;
+    }
+    p.drifting = input.drift;
+
+    const v = p.vel, along = v.dot(this.fwd), across = v.dot(this.right), above = v.dot(this.up);
+    h.shove.set(0, 0, 0);
+    if (p.dashTime > 0) {
+      p.dashTime -= dt;
+      const speed = v.dot(p.dashDir);
+      if (speed < H.boost.most) v.addScaledVector(p.dashDir, Math.min(H.push.boost * dt, H.boost.most - speed));
+      return;
+    }
+    if (p.drifting || swinging) {
+      // Computer off: you keep the way you had, and the nose is free.
+      if (p.drifting) p.driftCharge = Math.min(1, p.driftCharge + dt / H.kick.charge);
+      v.addScaledVector(this.fwd, input.forward * H.push.slide * dt).addScaledVector(this.right, side * H.push.side * dt).addScaledVector(this.up, rise * H.push.side * dt);
+      h.shove.set(side, rise, -input.forward);
+      return;
+    }
+    const full = h.throttle >= 0 ? h.throttle * H.speed.full : h.throttle * H.speed.reverse, kicking = this.kick > 0;
+    let push = clamp((full - along) * 2.2, full > along ? H.push.main : H.push.retro);
+    // Speed from a boost or a swing is worth keeping: it's only braked away gently, unless you're holding the brake.
+    if (push < 0 && along > H.speed.full && input.forward >= 0) push = Math.max(push, -0.35 * (along - full));
+    if (kicking) { push = (H.kick.speed * this.kick) / H.kick.time + H.push.main * 0.4; if ((this.kick -= dt / H.kick.time) < 0) this.kick = 0; }
+    const grip = H.push.side * (kicking ? 2.4 : 1), sx = clamp((side * H.speed.side - across) * 2.4, grip), sy = clamp((rise * H.speed.side - above) * 2.4, grip);
+    v.addScaledVector(this.fwd, push * dt).addScaledVector(this.right, sx * dt).addScaledVector(this.up, sy * dt);
+    h.shove.set(sx / grip, sy / grip, push < 0 ? -push / H.push.retro : 0);
+  }
+
+  /** The travel burn: one enormous push along the nose. */
+  private cross(dt: number) {
+    const p = this.player, t = O.travel, room = this.room();
+    p.drifting = false; p.driftCharge = 0;
+    this.helm.shove.set(0, 0, 0);
+    // Slow down in proportion to what's ahead, so you always arrive instead of crashing.
+    const top = Math.min(t.speed, Math.max(90, room * t.brake)) * Math.min(1, 0.12 + this.travelTime * 0.45);
+    p.vel.lerp(a.copy(this.fwd).multiplyScalar(top), approach(p.vel.length() > top ? 4 : t.grip, dt));
+    if (room < t.dropAt && this.travelTime > 0.6) this.setTravel('off', 'near');
+  }
+
+  /** Distance to the nearest thing worth not hitting. */
+  room(): number {
+    const p = this.abs(this.player.pos, c);
+    let d = 1e9;
+    for (const s of this.sites) {
+      if (s.gone || p.distanceTo(s.pos) - s.radius > d) continue;
+      b.subVectors(p, s.pos);
+      for (const r of s.rocks) if (r.radius > 14) d = Math.min(d, r.pos.distanceTo(b) - r.radius);
+      for (const h of s.hulks) d = Math.min(d, distToHulk(b, h));
+    }
+    for (const w of this.planets) d = Math.min(d, (w.pos.distanceTo(p) - w.radius * 1.03) * 0.5);
+    return Math.max(0, d);
+  }
+
+  /** Keep the player near zero, where numbers are precise. Everything loose moves together, so nothing seems to happen. */
+  private recentre() {
+    const p = this.player, by = p.pos.clone().negate(), t = this.tether;
+    this.origin.sub(by);
+    p.pos.set(0, 0, 0);
+    this.eye.add(by);
+    for (const e of this.enemies) { e.pos.add(by); for (const m of e.modules) m.world.add(by); for (const h of e.hull ?? []) h.world.add(by); }
+    for (const x of [...this.bodies, ...this.shots, ...this.mines, ...this.asteroids]) x.pos.add(by);
+    t.tip.add(by);
+    if (t.mode === 'swing' && !t.enemy) t.anchor.add(by);
+    this.emit({ t: 'shift', by });
+  }
+
+  // ---- What's around ----
+
+  /** Work out what exists here. Runs a few times a second. */
+  private look() {
+    const at = this.abs(this.player.pos, new Vector3());
+    this.sites = this.space.sitesNear(at, O.see);
+    this.planets = this.space.planetsNear(at);
+    this.regions = this.space.regionsNear(at);
+    const [land] = this.regions;
+    if (land.id !== this.seen) { if (this.seen) this.emit({ t: 'region', name: land.name, kind: land.kind }); this.seen = land.id; }
+    for (const s of this.sites) {
+      if (!s.gone && this.gapAt(s.pos) < 0) { s.gone = true; if (this.found.has(s.id)) this.emit({ t: 'taken', name: s.name, world: false, pos: s.pos.clone(), radius: s.radius }); }
+    }
+    for (const w of this.planets) if (!w.gone && this.gapAt(w.pos) < 0) { w.gone = true; this.emit({ t: 'taken', name: w.kind === 'giant' ? 'A world' : 'A moon', world: true, pos: w.pos.clone(), radius: w.radius }); }
+
+    const here = this.sites.filter((s) => !s.gone && s.pos.distanceTo(at) < s.radius + 700).sort((x, y) => x.pos.distanceTo(at) - y.pos.distanceTo(at))[0] ?? null;
+    if (here && here !== this.place) this.arrive(here);
+    this.place = here;
+
+    const solids: Solid[] = [], reach = 1900;
+    const add = (r: Rock, base: Vector3 | null) => {
+      a.copy(r.pos); if (base) a.add(base);
+      if (this.gapAt(a) < -r.radius) return;
+      a.sub(this.origin);
+      if (a.distanceTo(this.player.pos) - r.radius > reach) return;
+      solids.push({ pos: a.clone(), radius: r.radius * 0.8, variant: r.variant, quat: r.quat, rock: r });
+    };
+    for (const s of this.sites) {
+      if (s.gone || s.pos.distanceTo(at) > s.radius + reach + 800) continue;
+      for (const r of s.rocks) add(r, s.pos);
+      for (const h of s.hulks) {
+        c.copy(s.pos).add(h.pos).sub(this.origin);
+        if (c.distanceTo(this.player.pos) - h.length > reach) continue;
+        for (const ball of ballsOf(h)) {
+          a.copy(ball.at).applyQuaternion(h.quat).add(c);
+          if (a.distanceTo(this.player.pos) - ball.r < reach) solids.push({ pos: a.clone(), radius: ball.r, variant: -1, quat: h.quat, rock: null });
+        }
+      }
+      s.rigs.forEach((_, i) => {
+        const m = rigAt(s, i);
+        for (const x of [-72, -24, 24, 72]) { a.set(x, 22, 0).multiplyScalar(m.size).applyQuaternion(m.quat).add(m.at).add(s.pos).sub(this.origin); if (a.distanceTo(this.player.pos) < reach) solids.push({ pos: a.clone(), radius: 31 * m.size, variant: -1, quat: m.quat, rock: null }); }
+      });
+      for (const o of s.scrap) if (o.size > 4) { a.copy(s.pos).add(o.pos).sub(this.origin); if (a.distanceTo(this.player.pos) < 700) solids.push({ pos: a.clone(), radius: o.size * 0.7, variant: -1, quat: o.quat, rock: null }); }
+    }
+    // Loose rocks are only there at fighting speed; at travel speed they'd be a wall of noise.
+    this.strays = this.travel === 'on' ? [] : this.space.strays(at, 1300).filter((r) => !this.sites.some((s) => s.pos.distanceTo(r.pos) < s.radius) && this.gapAt(r.pos) > 0);
+    for (const r of this.strays) add(r, null);
+    this.asteroids = solids;
+  }
+
+  protected override surface(s: Asteroid, p: Vector3): number {
+    const rock = (s as Solid).rock;
+    if (!rock) return s.radius;
+    a.subVectors(p, s.pos).normalize().applyQuaternion(q.copy(rock.quat).invert());
+    return shapeOf(rock.variant)(a) * rock.radius;
+  }
+
+  private arrive(s: Site) {
+    if (this.found.has(s.id)) return;
+    this.found.add(s.id);
+    s.visited = true;
+    this.pending = 2.2;
+    this.emit({ t: 'place', name: s.name, kind: s.kind });
+    if (!this.armed.has(s.id)) {
+      this.armed.add(s.id);
+      const kinds = ['flak', 'rail', 'mine', 'flak'] as const;
+      s.guns.forEach((g, i) => this.addBody(kinds[i % 4], a.copy(s.pos).add(g).sub(this.origin), b.set(0, 0, 0), 1.6, 1e9, kinds[i % 4], 0.6));
+    }
+  }
+
+  // ---- The front ----
+
+  protected override updateFront(dt: number) {
+    const w = O.wave;
+    this.radius += this.frontSpeed * dt;
+    const at = this.radius + this.gap;
+    if ((this.nextWave -= dt) <= 0) {
+      this.nextWave = (w.every + this.rng.range(-w.spread, w.spread)) * (1 - 0.45 * this.heat);
+      this.waves.push(this.radius);
+      this.emit({ t: 'wave', hit: false, power: this.heat });
+    }
+    this.waves = this.waves.map((r) => {
+      const next = r + (this.frontSpeed + w.speed) * dt;
+      if (r < at && next >= at && !this.player.dead) {
+        const power = 0.35 + 0.65 * this.heat;
+        this.player.vel.addScaledVector(this.away(this.player.pos, a), w.push * power);
+        for (const e of this.enemies) e.vel.addScaledVector(a, w.push * power * 0.8);
+        for (const o of this.bodies) if (!o.held) o.vel.addScaledVector(a, w.push * power);
+        this.emit({ t: 'wave', hit: true, power });
+      }
+      return next;
+    }).filter((r) => r < at + 260 * KM);
+    this.frontContact(dt);
+  }
+
+  // ---- Who's after you ----
+
+  protected override updateGroups(dt: number) {
+    if (this.player.dead) return;
+    const f = O.fight, minutes = this.time / 60;
+    this.sector = 1 + Math.floor(minutes / 2.5);
+    for (const e of this.enemies) {
+      if (e.pos.distanceTo(this.player.pos) < (e.hull ? O.capital.leash : f.leash) || e.age < ARRIVE.time) continue;
+      e.dead = true;
+      if (e.capital) this.emit({ t: 'capital', ship: e.capital, state: 'gone', mended: 0 });
+    }
+    // The last of a guard gone, and you still here: the place is yours, stores and all.
+    if (this.guarding && !this.enemies.some((e) => !e.dead)) {
+      if (this.place === this.guarding) this.emit({ t: 'cleared', name: this.guarding.name, mended: this.mend(1) });
+      this.guarding = null;
+    }
+    for (const o of this.bodies) if (o.pos.distanceTo(this.player.pos) > 6000 && !o.held) o.dead = true;
+    if (this.travel === 'on') {
+      // Hunters can pull you out of a long burn, but never in the first moments of one.
+      if (minutes > 2.5 && this.travelTime > O.travel.ambushAfter && this.room() > 4000 && (this.hunt -= dt * 0.8) <= 0) {
+        this.setTravel('off', 'ambush');
+        this.send(f.budget + f.perMinute * minutes);
+      }
+      return;
+    }
+    if (this.place && this.pending > 0 && (this.pending -= dt) <= 0) { this.send(this.place.guard * (0.75 + minutes * 0.12)); this.guarding = this.place; return; }
+    if (this.time > this.nextCapital && this.travel === 'off' && this.challenge()) return;
+    if ((this.hunt -= dt) > 0) return;
+    this.send(this.owed || f.budget + f.perMinute * minutes);
+    this.owed = 0;
+  }
+
+  private send(budget: number) {
+    const f = O.fight;
+    this.hunt = (f.hunt + this.rng.range(-f.huntSpread, f.huntSpread)) * REGIONS[this.regions[0].kind].quiet;
+    this.group++;
+    this.emit({ t: 'group', n: this.group });
+    let n = this.enemies.length;
+    // While a great ship is on you, whoever else turns up comes in ones and twos.
+    if (this.enemies.some((e) => e.capital)) budget = Math.min(budget * 0.4, 3);
+    budget = Math.max(1, budget);
+    while (budget >= 1 && n < f.maxAlive) {
+      const type = this.pick(budget);
+      this.placeEnemy(type);
+      budget -= KIND[type].cost;
+      n++;
+    }
+  }
+
+  /** Raiders make up the numbers. Never more of the others than you could keep track of. */
+  private pick(budget: number): EnemyType {
+    const minutes = this.time / 60, local = LOCALS[this.regions[0].kind] ?? {}, most = { lancer: 3, sapper: 2, hulk: 3, warden: 2 } as Record<EnemyType, number>, odds: [EnemyType, number][] = [['raider', 3.2 / (1 + minutes * 0.05)]];
+    for (const k of ['lancer', 'sapper', 'hulk', 'warden'] as const) {
+      const have = this.enemies.reduce((n, e) => n + Number(e.type === k && !e.dead), 0);
+      if (minutes < FROM[k] || budget < KIND[k].cost - 1 || have >= most[k] || (k === 'warden' && !this.enemies.length)) continue;
+      odds.push([k, (local[k] ?? 1) * Math.min(1, 0.4 + (minutes - FROM[k]) * 0.15)]);
+    }
+    let roll = this.rng.next() * odds.reduce((n, o) => n + o[1], 0);
+    return odds.find((o) => (roll -= o[1]) <= 0)?.[0] ?? 'raider';
+  }
+
+  /** A named ship burns in out of nowhere and stops across your path. It needs room, and waits until there is some. */
+  challenge(): boolean {
+    if (this.enemies.some((e) => e.capital) || this.gap < 9000 || (this.place?.kind === 'canyon')) return false;
+    for (let i = 0; i < 24; i++) {
+      this.randomDir(a).multiplyScalar(0.45).add(this.fwd).normalize();
+      b.copy(this.player.pos).addScaledVector(a, this.rng.range(O.capital.stand[0], O.capital.stand[1]));
+      if (this.gapTo(b) < 5000 || this.insideRock(b, 260)) continue;
+      // Broadside to you, coming in along its own length.
+      const from = c.crossVectors(a, this.up).normalize().multiplyScalar(this.rng.next() < 0.5 ? 1 : -1).clone();
+      const e = spawnEnemy(this, 'capital', b);
+      e.goal.copy(from); e.vel.copy(from); e.pos.addScaledVector(from, -ARRIVE.far);
+      e.quat.setFromUnitVectors(a.set(0, 0, -1), from);
+      for (const h of e.hull!) h.world.copy(h.at).applyQuaternion(e.quat).add(e.pos);
+      this.nextCapital = this.time + O.capital.every + this.rng.range(-1, 1) * O.capital.spread;
+      this.met++;
+      return true;
+    }
+    return false;
+  }
+
+  /** Patch the hull. Returns how many sections it actually mended. */
+  private mend(n: number) { const p = this.player, was = p.hull; p.hull = Math.min(T.player.hull, p.hull + n); return p.hull - was; }
+
+  override killEnemy(e: Enemy, byPlayer: boolean, how: string) {
+    const fresh = !e.dead;
+    super.killEnemy(e, byPlayer, how);
+    if (!fresh || !e.capital) return;
+    this.player.shield = T.player.shield;
+    this.emit({ t: 'capital', ship: e.capital, state: 'killed', mended: this.mend(O.capital.mend) });
+  }
+
+  protected override placeEnemy(type: EnemyType) {
+    for (let i = 0; i < 40; i++) {
+      this.randomDir(a).multiplyScalar(0.7).add(this.fwd).normalize();
+      b.copy(this.player.pos).addScaledVector(a, this.rng.range(230, 340));
+      if (this.gapTo(b) < 260 || this.insideRock(b, 26) || this.enemies.some((e) => e.pos.distanceTo(b) < 26)) continue;
+      break;
+    }
+    spawnEnemy(this, type, b);
+  }
+}

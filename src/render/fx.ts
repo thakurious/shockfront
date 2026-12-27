@@ -91,6 +91,13 @@ export class Particles {
     this.spawn(p.x, p.y, p.z, vel?.x ?? 0, vel?.y ?? 0, vel?.z ?? 0, life, col, gain, size, 0, 0.5);
   }
 
+  /** Move everything alive, for when the world is re-centred on the player. */
+  shift(by: THREE.Vector3) {
+    const p = this.a.array;
+    for (let i = 0; i < p.length; i += 4) { p[i] += by.x; p[i + 1] += by.y; p[i + 2] += by.z; }
+    this.written = this.cap;
+  }
+
   /** Call once a frame, after spawning: uploads only what's new. */
   update(now: number) {
     this.now.value = now;
@@ -162,6 +169,7 @@ export class Ribbons {
   }
 
   end() {
+    this.mesh.visible = this.n > 0;
     this.geo.setDrawRange(0, Math.max(0, (this.n / 2 - 1) * 6));
     for (const a of [this.pos, this.col]) {
       a.clearUpdateRanges();
@@ -175,6 +183,7 @@ export class Ribbons {
 export class Dust {
   readonly mesh: THREE.Mesh;
   readonly vel = uniform(new THREE.Vector3());
+  readonly gain = uniform(0.75);
 
   constructor() {
     const n = 1100, size = 130, seed = new Float32Array(n * 4);
@@ -193,7 +202,7 @@ export class Dust {
       return cameraProjectionMatrix.mul(vp);
     })();
     const v = varying(c), fade = varying(smoothstep(size / 2, size / 4, dist).mul(smoothstep(3, 12, dist)));
-    mat.colorNode = vec3(0.85, 0.72, 0.62).mul(fade).mul(0.75);
+    mat.colorNode = vec3(0.85, 0.72, 0.62).mul(fade).mul(this.gain);
     mat.opacityNode = float(1).sub(v.y.abs()).mul(float(1).sub(v.x.abs()));
     this.mesh = new THREE.Mesh(quadInstances(n), mat);
     this.mesh.frustumCulled = false;

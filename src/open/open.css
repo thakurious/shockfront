@@ -1,0 +1,11 @@
+.open #hud { --shade: .45; }
+[data-back=true] #marks, [data-back=true] #nav { opacity: 0; }
+.open #nav { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.open .chase-track, .open .chase-drive, .open .wave-name { display: none; }
+[data-view=cockpit] #hud .assembly { display: none; }
+/* The scene behind the title is much brighter than the corridor's, and the star is on its right. */
+.open .title { background: linear-gradient(90deg, rgb(5 6 8 / .82), rgb(5 6 8 / .56) 32%, transparent 62%); }
+.open .wordmark { width: min(56vw, 900px); }
+.open .loop { grid-template-columns: repeat(3, 1fr); }
+#loading { padding: 0 var(--edge); text-align: center; }
+#loading a { color: var(--bone); }

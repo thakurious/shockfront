@@ -57,7 +57,21 @@ export const T = {
     speed: 20, accel: 0.9, turn: 1.1, gunArmor: 13, plateArmor: 12, core: 70,
     aimTime: 1.35, lockTime: 0.38, railCooldown: 3.4, railDamage: 45, mineCooldown: 8, ripCoreDamage: 21,
   },
-  arena: { radius: 400, asteroids: 42, wreckage: 46 },
-  waves: { first: 2, perWave: 1.5, rest: 3.2, maxAlive: 14 },
-  score: { raider: 100, hulk: 600, rip: 50, chainTime: 5.5, chainPerMult: 3, maxMult: 8 },
+  /** A sector is a corridor: you arrive at one end, the jump rings are at the other, and the front comes up behind. */
+  sector: { length: 1000, radius: 290, asteroids: 38, wreckage: 44, gateRadius: 24, gateSpread: 150, arriveSpeed: 120, arriveGrace: 1.6, shieldOnJump: 60 },
+  front: {
+    gap: 520, // head start on arrival
+    speed: 14,
+    perSector: 1.05, // extra speed for each sector after the first
+    riskFar: 260, riskMid: 150, riskNear: 75, // closer than each of these is worth one more multiplier
+    burnRange: 32, // closer than this the shield burns
+    burnEvery: 0.3, burnDamage: 6, insideDamage: 24,
+    fear: 120, // ships turn away from it inside this distance
+  },
+  /** Filled by kills, rips and simply surviving. Full opens the jump rings. */
+  drive: { raider: 0.032, hulk: 0.1, rip: 0.028, perSecond: 0.006 },
+  /** Hot guns hit harder and wear out twice as fast. Being near the front keeps them warm. */
+  heat: { cool: 0.22, ambient: 0.5, warm: 0.3, hot: 0.7, damage: 1.5, rail: 0.38, flak: 0.22, mine: 0.4 },
+  groups: { first: 2, perSector: 0.85, perGroup: 0.7, lull: 2.6, every: 22, maxAlive: 14 },
+  score: { raider: 100, hulk: 600, rip: 50, jump: 250, chainTime: 5.5, chainPerMult: 3, maxMult: 8 },
 };

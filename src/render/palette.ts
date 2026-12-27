@@ -11,9 +11,12 @@ export const COL = {
 };
 export type RGB = readonly [number, number, number];
 
+/** The interface colours the 2D canvas needs. Same values as src/ui/theme.css; meanings are in DESIGN.md. */
 export const CSS = {
-  player: '#7ff0ff', rail: '#c08bff', flak: '#ffc255', mine: '#6dffb0',
-  threat: '#ff5a3c', hot: '#ffb46b', text: '#dfe9ee', dim: 'rgba(223,233,238,.45)',
+  bone: '#e8e2d4', bone2: '#aaa598', ice: '#a6dce8', take: '#ff8a3d', threat: '#ff4534',
+  rail: '#b9a4ec', flak: '#f0b750', mine: '#82d8a8', under: 'rgba(5,6,8,.72)',
 };
+/** Simulation distances are in units; people see metres. */
+export const M_PER_U = 3;
 /** Direction of the supernova. It sits behind you when a run starts and is always the same landmark. */
 export const STAR_DIR: RGB = [0.2, 0.2, 0.96];

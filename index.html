@@ -3,54 +3,17 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="description" content="Tear the guns off enemy ships and use them until they burn out." />
+    <meta name="description" content="A star has exploded behind you. Tear the guns off whatever hunts you, and keep running." />
     <title>Shockfront</title>
-    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23090d12'/><path d='M4 24A14 14 0 0 1 28 24' fill='none' stroke='%23ff6a3c' stroke-width='3'/><path d='M16 6l5 13-5-3-5 3z' fill='%237ff0ff'/></svg>" />
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' fill='%2307080a'/><path d='M4 24A14 14 0 0 1 28 24' fill='none' stroke='%23ff8a3d' stroke-width='3'/><path d='M16 6l5 13-5-3-5 3z' fill='%23e8e2d4'/></svg>" />
   </head>
-  <body>
+  <body class="open">
     <canvas id="game"></canvas>
-    <canvas id="hud"></canvas>
-    <div id="hurt"></div>
-
-    <div id="stats" hidden>
-      <div id="score">0</div>
-      <div id="chain"><b></b><i></i></div>
-    </div>
-    <div id="wave"></div>
-    <div id="hint"></div>
-    <div id="loading">Lighting the fuse</div>
-
-    <section id="title" class="screen" hidden>
-      <h1>Shockfront</h1>
-      <p class="lead">Crack their guns. Rip them off. Use them until they burn out, then throw what's left.</p>
-      <dl class="keys">
-        <div><dt>Mouse</dt><dd>Aim. Your cannon fires by itself</dd></div>
-        <div><dt>W A S D</dt><dd>Fly</dd></div>
-        <div><dt>E</dt><dd>Hold to tether. Tap to throw what you're carrying</dd></div>
-        <div><dt>Left / right click</dt><dd>Fire stolen weapons</dd></div>
-        <div><dt>Shift</dt><dd>Drift. Turn freely, release to launch</dd></div>
-        <div><dt>Space</dt><dd>Dash</dd></div>
-      </dl>
-      <button id="start">Click to launch</button>
-      <p class="best"></p>
-    </section>
-
-    <section id="pause" class="screen" hidden>
-      <h2>Paused</h2>
-      <button id="resume">Click to resume</button>
-      <p class="small">
-        <label>Mouse speed <input id="sens" type="range" min="0.3" max="2.5" step="0.05" /></label>
-        <label>Volume <input id="vol" type="range" min="0" max="1" step="0.05" /></label>
-        <button id="quit" class="link">End run</button>
-      </p>
-    </section>
-
-    <section id="over" class="screen" hidden>
-      <h2></h2>
-      <p class="tally"></p>
-      <button id="again">Click to go again</button>
-    </section>
-
-    <script type="module" src="/src/main.ts"></script>
+    <canvas id="marks"></canvas>
+    <canvas id="nav"></canvas>
+    <div id="hud" data-on="false"><p id="hint" role="status"></p></div>
+    <div id="ui"></div>
+    <p id="loading" role="status">Reaching out into the dark</p>
+    <script type="module" src="/src/open/main.ts"></script>
   </body>
 </html>

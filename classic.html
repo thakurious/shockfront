@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="Tear the guns off enemy ships and use them until they burn out." />
+    <title>Shockfront: corridor run</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' fill='%2307080a'/><path d='M4 24A14 14 0 0 1 28 24' fill='none' stroke='%23ff8a3d' stroke-width='3'/><path d='M16 6l5 13-5-3-5 3z' fill='%23e8e2d4'/></svg>" />
+  </head>
+  <body>
+    <canvas id="game"></canvas>
+    <canvas id="marks"></canvas>
+    <div id="hud" data-on="false">
+      <p id="hint" role="status"></p>
+    </div>
+    <div id="ui"></div>
+    <p id="loading">Lighting the fuse</p>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

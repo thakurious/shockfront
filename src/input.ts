@@ -1,25 +1,27 @@
+import { settings, type Action } from './settings';
 import type { Input } from './sim/types';
+
+/** These always work too, unless the player has given them another job. */
+const ALSO: Partial<Record<Action, string>> = { forward: 'ArrowUp', back: 'ArrowDown', left: 'ArrowLeft', right: 'ArrowRight', drift: 'ShiftRight' };
 
 /** Keyboard and mouse, turned into the plain input record the simulation reads. */
 export class Controls {
   private keys = new Set<string>();
-  private buttons = new Set<number>();
   private dx = 0;
   private dy = 0;
-  sensitivity = 1;
   /** Presses shorter than a frame still count. */
   private tapped = new Set<string>();
 
   constructor(private readonly el: HTMLElement, private readonly onUnlock: () => void) {
     addEventListener('keydown', (e) => {
       if (!this.locked) return;
-      if (['Space', 'Tab', 'KeyE', 'KeyS', 'KeyD'].includes(e.code)) e.preventDefault();
+      if (e.code === 'Tab' || e.code === 'Space' || Object.values(settings.keys).includes(e.code)) e.preventDefault();
       if (!e.repeat) this.tapped.add(e.code);
       this.keys.add(e.code);
     });
     addEventListener('keyup', (e) => this.keys.delete(e.code));
-    addEventListener('mousedown', (e) => { if (this.locked) { this.buttons.add(e.button); this.tapped.add(`m${e.button}`); } });
-    addEventListener('mouseup', (e) => this.buttons.delete(e.button));
+    addEventListener('mousedown', (e) => { if (this.locked) { this.keys.add(`Mouse${e.button}`); this.tapped.add(`Mouse${e.button}`); } });
+    addEventListener('mouseup', (e) => this.keys.delete(`Mouse${e.button}`));
     addEventListener('mousemove', (e) => {
       if (!this.locked) return;
       // Some browsers report one huge jump when the pointer is first captured.
@@ -45,17 +47,24 @@ export class Controls {
   }
   unlock() { if (this.locked) document.exitPointerLock(); }
 
-  clear() { this.keys.clear(); this.buttons.clear(); this.tapped.clear(); this.dx = this.dy = 0; }
+  clear() { this.keys.clear(); this.tapped.clear(); this.dx = this.dy = 0; }
+
+  /** Whether an action's key is down right now. */
+  held(a: Action) { return this.keys.has(settings.keys[a]); }
 
   read(): Input {
-    const k = (c: string) => (this.keys.has(c) || this.tapped.has(c) ? 1 : 0);
-    const s = 0.0019 * this.sensitivity;
+    const down = (c: string | undefined) => !!c && (this.keys.has(c) || this.tapped.has(c));
+    const on = (a: Action) => {
+      const spare = ALSO[a];
+      return down(settings.keys[a]) || (down(spare) && !Object.values(settings.keys).includes(spare!));
+    };
+    const s = 0.0019 * settings.sensitivity;
     const out: Input = {
-      dYaw: -this.dx * s, dPitch: -this.dy * s,
-      forward: Math.sign(k('KeyW') + k('ArrowUp') - k('KeyS') - k('ArrowDown')),
-      strafe: Math.sign(k('KeyD') + k('ArrowRight') - k('KeyA') - k('ArrowLeft')),
-      drift: !!(k('ShiftLeft') || k('ShiftRight')), dash: !!k('Space'), tether: !!k('KeyE'),
-      fire: [this.buttons.has(0) || this.tapped.has('m0'), this.buttons.has(2) || this.tapped.has('m2')],
+      dYaw: -this.dx * s, dPitch: -this.dy * s * (settings.invertY ? -1 : 1),
+      forward: Number(on('forward')) - Number(on('back')),
+      strafe: Number(on('right')) - Number(on('left')),
+      drift: on('drift'), dash: on('dash'), tether: on('tether'), fire: [on('fire1'), on('fire2'), on('fire3'), on('fire4')],
+      roll: Number(on('rollRight')) - Number(on('rollLeft')), rise: Number(on('rise')) - Number(on('sink')), travel: on('travel'),
     };
     this.dx = this.dy = 0;
     this.tapped.clear();
