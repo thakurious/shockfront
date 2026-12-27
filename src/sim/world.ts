@@ -101,6 +101,10 @@ export class World {
   /** 0 on arrival in the first sector, 1 from about the ninth. Enemies get sharper with it; they never get more health. */
   get threat(): number { return Math.min(1, (this.sector - 1 + Math.max(0, this.group - 1) * 0.15) / 8); }
 
+  /** Region cooling multiplier (overridden in OpenWorld by Cryo-Methane ice fields). */
+  get regionCooling(): number { return 1; }
+  /** Region passive shield recharge multiplier (overridden in OpenWorld by Ionized Plasma regions). */
+  get regionShieldRegen(): number { return 1; }
   get def(): SectorDef { return SECTORS[this.kind]; }
   get frontSpeed(): number { return (T.front.speed + T.front.perSector * (this.sector - 1)) * this.def.front; }
   /** Distance from the front to a point; negative once it has passed. */

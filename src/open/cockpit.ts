@@ -339,7 +339,8 @@ export class Cockpit {
     const hull = w.player.hull;
     this.broken.value = Math.max(0, T.player.hull - hull);
     this.flicker = Math.max(0, this.flicker - dt);
-    const radEmp = !this.calm && !w.sheltered ? Math.max(0, w.heat - 0.52) * 2.1 : 0;
+    const cmeExposed = w.cme.state === 'active' && !w.cmeCovered ? 0.65 : 0;
+    const radEmp = !this.calm ? Math.max(!w.sheltered ? Math.max(0, w.heat - 0.52) * 2.1 : 0, cmeExposed, w.pulsarHit * 0.95) : 0;
     const radBurst = radEmp > 0.15 && Math.sin(this.clock * 19.7) * Math.sin(this.clock * 7.3) > 0.62 ? radEmp : 0;
     this.glitch.value = this.calm ? 0 : Math.min(1.3, Math.max(this.flicker > 0 ? 1 : 0, radEmp * 0.45 + radBurst * 0.85));
     const hitDip = this.flicker > 0 ? 0.38 + 0.62 * Number(Math.sin(this.flicker * 88) > 0) : 1;
@@ -716,11 +717,15 @@ export class Cockpit {
     let alert = '', alertCol = CSS.take;
     if (locked) { alert = locked.railAim > locked.aimTime - locked.lockTime ? 'RAIL LOCK — EVADE' : 'RAILGUN TRACKING'; alertCol = '#ff5848'; }
     else if (w.gap < w.burnRange) { alert = 'THERMAL CRITICAL — OUTRUN FRONT'; alertCol = '#ff5848'; }
+    else if (w.pulsarHit > 0.15) { alert = 'PULSAR BEAM — EMP INTERFERENCE'; alertCol = '#7ae2f5'; }
+    else if (w.cme.state === 'active') { alert = w.cmeCovered ? 'CME SQUALL — COVERED' : 'CME RADIATION SQUALL — SEEK COVER'; alertCol = w.cmeCovered ? CSS.ice : '#ff9848'; }
+    else if (w.cme.state === 'warn') { alert = `CME INBOUND (${Math.ceil(w.cme.timer)}s) — SEEK COVER`; alertCol = '#ff9848'; }
     else if (w.sheltered && w.gap < 15000) { alert = 'UMBRA SHADOW — RADIATION SHIELDED'; alertCol = CSS.ice; }
     else if (w.heat > 0.68 && !w.sheltered) { alert = 'RADIATION / EMP INTERFERENCE'; alertCol = '#ff9848'; }
     else if (w.player.shield <= 0) { alert = 'SHIELD OFFLINE'; alertCol = '#ff5848'; }
-    if (alert && (alertCol === CSS.ice || Math.sin(this.clock * 14) > -0.3)) {
-      this.pill(hg, alert, cx, 118, 23, alertCol, 'rgba(6, 12, 18, 0.82)', alertCol, 'center');
+    else if (w.regions[0]?.genome.tag) { alert = `${w.regions[0].name.toUpperCase()} — ${w.regions[0].genome.tag}`; alertCol = CSS.ice; }
+    if (alert) {
+      this.pill(hg, alert, cx, 118, 23, alertCol, 'rgba(6, 12, 18, 0.86)', alertCol, 'center');
     }
   }
 }

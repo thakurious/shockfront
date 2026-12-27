@@ -73,9 +73,9 @@ export function updateWeapons(w: World, input: Input, dt: number) {
   for (let i = 0; i < p.slots.length; i++) {
     const s = p.slots[i];
     if (!s) continue;
-    // Guns cool to whatever the space around them is, and it isn't cold near the front.
+    // Guns cool to whatever the space around them is, accelerated by cryo-methane ice biomes.
     const ambient = w.heat * T.heat.ambient;
-    s.heat = s.heat > ambient ? Math.max(ambient, s.heat - T.heat.cool * dt) : Math.min(ambient, s.heat + T.heat.warm * dt);
+    s.heat = s.heat > ambient ? Math.max(ambient, s.heat - T.heat.cool * w.regionCooling * dt) : Math.min(ambient, s.heat + T.heat.warm * dt);
     s.cooldown = Math.max(0, s.cooldown - dt);
     const held = input.fire[i], pressed = held && !w.prev.fire[i], released = !held && w.prev.fire[i];
     if (s.ammo <= 0) {

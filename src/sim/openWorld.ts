@@ -3,7 +3,7 @@ import { ARRIVE, KIND, spawnEnemy } from './enemies';
 import { HELM, Helm } from './helm';
 import { shapeOf } from './rockShape';
 import type { SectorDef, SectorKind } from './sectors';
-import { ballsOf, distToHulk, KM, REGIONS, rigAt, Space, STAR, type Region, type Planet, type RegionKind, type Rock, type Site } from './space';
+import { ballsOf, distToHulk, KM, REGIONS, rigAt, Space, STAR, type Beacon, type Comet, type Region, type Planet, type RegionKind, type Rock, type Site } from './space';
 import type { Asteroid, Enemy, EnemyType, HurtCause, Input, Slot, WeaponKind } from './types';
 import { T } from '../tuning';
 import { approach, World } from './world';
@@ -28,6 +28,7 @@ const FROM: Record<Exclude<EnemyType, 'capital'>, number> = { raider: 0, lancer:
 /** Each region has its own sort: minelayers where you can't see far, long guns where you can, heavies round the dead fleets. */
 const LOCALS: Partial<Record<RegionKind, Partial<Record<EnemyType, number>>>> = {
   dust: { sapper: 2.6, lancer: 0.4 }, canyon: { sapper: 2.2, lancer: 0.5 }, ice: { lancer: 2.4 }, rings: { lancer: 2 }, yard: { hulk: 2, warden: 2 },
+  plasma: { warden: 2.0, lancer: 1.5 }, void: { lancer: 2.4, sapper: 0.35 },
 };
 
 const clamp = (x: number, most: number) => Math.max(-most, Math.min(most, x));
@@ -57,10 +58,16 @@ export class OpenWorld extends World {
   radius = O.front.radius;
   sites: Site[] = [];
   planets: Planet[] = [];
+  comets: Comet[] = [];
+  beacons: Beacon[] = [];
   strays: Rock[] = [];
   place: Site | null = null;
   /** The nearest regions, closest first. You're in the first. */
   regions: Region[] = [];
+  /** Dynamic Coronal Mass Ejection solar squall state. */
+  cme: { state: 'idle' | 'warn' | 'active'; timer: number; next: number } = { state: 'idle', timer: 0, next: 92 };
+  /** >0 while the ship is sweeping through a pulsar beacon's radiation cone. */
+  pulsarHit = 0;
   private seen = '';
   travel: 'off' | 'spool' | 'on' = 'off';
   travelTime = 0;
@@ -134,6 +141,7 @@ export class OpenWorld extends World {
     w.updateAim();
     w.look(false);
     for (const x of w.sites) x.visited = w.found.has(x.id);
+    w.rng.state = s.rng;
     w.events = [];
     return w;
   }
@@ -141,6 +149,8 @@ export class OpenWorld extends World {
 
   /** Open space has no sectors; the base class only needs this not to build one. */
   override enterSector(_kind: SectorKind) { this.asteroids = []; }
+  override get regionCooling() { return this.regions[0]?.genome.cooling ?? 1; }
+  override get regionShieldRegen() { return this.regions[0]?.genome.shieldRegen ?? 1; }
   override get def(): SectorDef { return { ...PLACE, name: this.place?.name ?? PLACE.name }; }
   override get threat() { return Math.min(1, this.time / (25 * 60)); }
   override outside() { return -1e9; }
@@ -412,6 +422,8 @@ export class OpenWorld extends World {
     const at = this.abs(this.player.pos, new Vector3());
     this.sites = this.space.sitesNear(at, O.see);
     this.planets = this.space.planetsNear(at);
+    this.comets = this.space.cometsNear(at);
+    this.beacons = this.space.beaconsNear(at);
     this.regions = this.space.regionsNear(at);
     const [land] = this.regions;
     if (land.id !== this.seen) { if (this.seen) this.emit({ t: 'region', name: land.name, kind: land.kind }); this.seen = land.id; }
@@ -430,6 +442,8 @@ export class OpenWorld extends World {
         }
       }
     }
+    for (const cm of this.comets) if (!cm.gone && this.gapAt(cm.pos) < 0) cm.gone = true;
+    for (const bc of this.beacons) if (!bc.gone && this.gapAt(bc.pos) < 0) bc.gone = true;
 
     const here = this.sites.filter((s) => !s.gone && s.pos.distanceTo(at) < s.radius + 700).sort((x, y) => x.pos.distanceTo(at) - y.pos.distanceTo(at))[0] ?? null;
     if (here && here !== this.place) this.arrive(here);
@@ -520,10 +534,64 @@ export class OpenWorld extends World {
     super.frontContact(dt);
   }
 
+  /** True when close behind an asteroid, hulk, canyon wall, or planet umbra that shields against CME squalls. */
+  get cmeCovered(): boolean {
+    if (this.sheltered || this.place?.kind === 'canyon') return true;
+    const toStar = sb.subVectors(this.star, this.abs(this.player.pos, sa)).normalize();
+    for (const r of this.asteroids) {
+      if (r.radius < 12) continue;
+      sc.subVectors(r.pos, this.player.pos);
+      const along = sc.dot(toStar);
+      if (along > 0 && along < r.radius * 6.5) {
+        const miss = sc.addScaledVector(toStar, -along).length();
+        if (miss < r.radius * 1.05) return true;
+      }
+    }
+    return false;
+  }
+
   protected override updateFront(dt: number) {
     const w = O.wave;
     this.radius += this.frontSpeed * dt;
     const at = this.radius + this.gap;
+    // Ionized plasma biome passive shield boost
+    if (!this.player.dead && this.regionShieldRegen > 1 && this.player.shield < T.player.shield && this.player.grace <= 0) {
+      this.player.shield = Math.min(T.player.shield, this.player.shield + 6.5 * (this.regionShieldRegen - 1) * dt);
+    }
+    // Dynamic telegraphed CME solar squalls (warn 10s -> active 6s -> cooldown)
+    if (!this.player.dead && this.time > 25) {
+      if (this.cme.state === 'idle') {
+        if ((this.cme.next -= dt) <= 0) { this.cme.state = 'warn'; this.cme.timer = 10; }
+      } else if (this.cme.state === 'warn') {
+        if ((this.cme.timer -= dt) <= 0) { this.cme.state = 'active'; this.cme.timer = 6; }
+      } else {
+        if (!this.cmeCovered && this.travel !== 'on') {
+          this.player.shield = Math.max(0, this.player.shield - 6.5 * dt);
+        }
+        if ((this.cme.timer -= dt) <= 0) { this.cme.state = 'idle'; this.cme.next = 85 + this.rng.range(0, 40); }
+      }
+    }
+    // Rotating pulsar/magnetar beacon sweeping beams
+    this.pulsarHit = Math.max(0, this.pulsarHit - dt * 3);
+    if (!this.player.dead && this.beacons.length) {
+      const absP = this.abs(this.player.pos, sa);
+      for (const bc of this.beacons) {
+        if (bc.gone) continue;
+        const rel = sb.subVectors(absP, bc.pos);
+        const dist = rel.length();
+        if (dist > bc.reach || dist < 1) continue;
+        const ref = Math.abs(bc.axis.y) > 0.9 ? sc.set(1, 0, 0) : sc.set(0, 1, 0);
+        const u = a.crossVectors(ref, bc.axis).normalize();
+        const v = b.crossVectors(bc.axis, u);
+        const ang = bc.phase + this.time * bc.rate;
+        const beamDir = u.multiplyScalar(Math.cos(ang)).addScaledVector(v, Math.sin(ang)).normalize();
+        const align = Math.abs(rel.divideScalar(dist).dot(beamDir));
+        if (align > 0.988) {
+          this.pulsarHit = 1;
+          this.player.shield = Math.max(0, this.player.shield - 10 * dt);
+        }
+      }
+    }
     if ((this.nextWave -= dt) <= 0) {
       this.nextWave = (w.every + this.rng.range(-w.spread, w.spread)) * (1 - 0.45 * this.heat);
       this.waves.push(this.radius);
@@ -533,7 +601,7 @@ export class OpenWorld extends World {
       const next = r + (this.frontSpeed + w.speed) * dt;
       if (r < at && next >= at && !this.player.dead) {
         const rawPower = 0.35 + 0.65 * this.heat;
-        const cover = this.sheltered ? 0.25 : 1;
+        const cover = this.sheltered ? 0.25 : this.place?.kind === 'canyon' ? 0.45 : 1;
         const power = rawPower * cover;
         const pushDir = this.away(this.player.pos, a);
         this.player.vel.addScaledVector(pushDir, w.push * power);
@@ -580,7 +648,7 @@ export class OpenWorld extends World {
 
   private send(budget: number) {
     const f = O.fight;
-    this.hunt = (f.hunt + this.rng.range(-f.huntSpread, f.huntSpread)) * REGIONS[this.regions[0].kind].quiet;
+    this.hunt = (f.hunt + this.rng.range(-f.huntSpread, f.huntSpread)) * (this.regions[0]?.genome.quiet ?? REGIONS[this.regions[0].kind].quiet);
     this.group++;
     this.emit({ t: 'group', n: this.group });
     let n = this.enemies.length;

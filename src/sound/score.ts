@@ -11,7 +11,7 @@ export interface Mood {
 }
 type Bed = 'drift' | 'canyon' | 'ice' | 'wreck' | 'dread';
 type Beat = 'hunt' | 'steel' | 'pulse' | 'capital';
-const BEDS: Record<RegionKind, Bed> = { slate: 'drift', dust: 'canyon', ice: 'ice', yard: 'wreck', canyon: 'canyon', rings: 'drift' };
+const BEDS: Record<RegionKind, Bed> = { slate: 'drift', dust: 'canyon', ice: 'ice', yard: 'wreck', canyon: 'canyon', rings: 'drift', plasma: 'ice', void: 'drift' };
 /** How many recordings there are of each: `drift1.ogg`, `drift2.ogg` and so on. An hour in one kind of place shouldn't be one piece on repeat. */
 const TAKES: Record<Bed | Beat | 'title' | 'dead', number> = { title: 1, dead: 1, drift: 2, canyon: 2, ice: 2, wreck: 2, dread: 2, hunt: 2, steel: 2, pulse: 2, capital: 2 };
 const BEATS: Beat[] = ['hunt', 'pulse', 'steel'];

@@ -1,7 +1,7 @@
 import * as THREE from 'three/webgpu';
 import { Fn, instanceIndex, sampler, texture, texture3D, textureStore, uniform, uv, uvec3, vec4, wgslFn } from 'three/tsl';
 import { O, type OpenWorld } from '../sim/openWorld';
-import type { RegionKind, Site, SiteKind } from '../sim/space';
+import type { Site, SiteKind, StarGenome } from '../sim/space';
 import { Fury } from './fury';
 
 const N = 128;
@@ -90,11 +90,11 @@ fn cell(p: vec3f, f: f32) -> f32 {
  * Everything is measured from the camera; where that is in the noise arrives as offsets.
  */
 const marchCode = wgslFn(/* wgsl */`
-fn marchGas(uv: vec2f, depthTex: texture_depth_2d, n: texture_3d<f32>, s: sampler,
+fn marchGas(uv: vec2f, depthTex: texture_depth_2d, n: texture_3d<f32>, fac: texture_3d<f32>, s: sampler,
   right: vec4f, up: vec4f, fwd: vec4f, away: vec4f, o1: vec4f, o2: vec4f, o3: vec4f, o4: vec4f,
   r0: vec4f, r1: vec4f, r2: vec4f, r3: vec4f, scales: vec4f, weights: vec4f,
   p0: vec4f, p1: vec4f, p2: vec4f, h0: vec4f, h1: vec4f, h2: vec4f, b0: vec4f, b1: vec4f, b2: vec4f, wide: vec4f,
-  lamp: vec4f, wave: vec4f, misc: vec4f, landA: mat4x4f, landB: mat4x4f, lookA: mat4x4f, lookB: mat4x4f, air: vec4f,
+  lamp: vec4f, wave: vec4f, misc: vec4f, starRim: vec4f, starCore: vec4f, landA: mat4x4f, landB: mat4x4f, lookA: mat4x4f, lookB: mat4x4f, air: vec4f,
   eye: vec4f, place: vec4f, other: vec4f, lit: vec4f, thickness: vec4f, toShadow: mat4x4f, shade: texture_depth_2d) -> vec4f {
   let dim = vec2f(textureDimensions(depthTex));
   let z = textureLoad(depthTex, vec2i(min(uv * dim, dim - 1.0)), 0);
@@ -114,15 +114,19 @@ fn marchGas(uv: vec2f, depthTex: texture_depth_2d, n: texture_3d<f32>, s: sample
   let px = uv * misc.xy;
   let ign = fract(52.9829189 * fract(dot(floor(px) + frame * 5.588238, vec2f(0.06711056, 0.00583715))));
 
-  // ---- The front: a sphere round the dead star, far bigger than anything else ----
-  // It isn't a clean ball. Right behind you it stands where the game says it does; further round it throws arms forward,
-  // and plumes burst out of it.
+  // ---- The front: a ragged, hydrodynamically unstable supernova shockfront round the dying star ----
+  // Rayleigh-Taylor plasma lobes, erupting plumes, and curling arms make the silhouette genuinely jagged & organic (never a smooth ball!).
   var tf = 0.0;
   for (var k = 0; k < 72; k++) {
-    let e = d * tf - c; let r = length(e); let side = length(d * tf - away.xyz * dot(d * tf, away.xyz));
-    let f = r - R - 0.85 * (thick + arms * side + burst(e / r, R, p0, p1, p2, h0, h1, h2).x);
+    let e = d * tf - c; let r = length(e); let dirE = e / max(r, 1.0);
+    let side = length(d * tf - away.xyz * dot(d * tf, away.xyz));
+    // Multi-scale Rayleigh-Taylor surface roughness deforms the outer shockfront silhouette asymmetrically!
+    let rt1 = textureSampleLevel(n, s, r0.xyz + dirE * 1.15, 0.0).r - 0.48;
+    let rt2 = textureSampleLevel(n, s, r1.xyz + dirE * 3.1, 0.0).b - 0.48;
+    let rtLobe = (rt1 * 0.72 + rt2 * 0.34) * thick * 0.95;
+    let f = r - R - 0.85 * (thick + arms * side + burst(dirE, R, p0, p1, p2, h0, h1, h2).x) - rtLobe;
     if (f < 30.0 + tf * 0.004) { break; }
-    tf += f * 0.62;
+    tf += f * 0.56;
     if (tf > 2.5e6 || k == 71) { tf = 1.0e9; break; }
   }
   let tstart = tf;
@@ -133,20 +137,29 @@ fn marchGas(uv: vec2f, depthTex: texture_depth_2d, n: texture_3d<f32>, s: sample
     let facing = max(0.0, dot(d, -away.xyz));
     let core = pow(facing, 14.0);
     let q0 = d * tstart; let within = 1.0 - smoothstep(-160.0, 200.0, gap);
+    let n0 = normalize(q0 - c);
     let base = thick + 2400.0 * within + arms * length(q0 - away.xyz * dot(q0, away.xyz));
-    let th = base + burst(normalize(q0 - c), R, p0, p1, p2, h0, h1, h2).x * 0.7;
-    let graze = clamp(abs(dot(d, normalize(q0 - c))), 0.22, 1.0);
-    let ds = th * 2.3 / 24.0 / graze; var last = 0.0;
+    let th = base + burst(n0, R, p0, p1, p2, h0, h1, h2).x * 0.7;
+    let ndv = abs(dot(d, n0));
+    let graze = clamp(ndv, 0.22, 1.0);
+    let ds = th * 2.35 / 26.0 / graze; var last = 0.0;
+    // Taut ragged ionizing shock-sheath right along the outer grazing silhouette of the supernova lobes!
+    let shellTex = textureSampleLevel(n, s, r1.xyz + n0 * 4.5, 0.0);
+    let rimGraze = clamp(1.0 - ndv, 0.0, 1.0);
+    let shockSheath = (pow(rimGraze, 5.2) * (0.35 + 0.85 * shellTex.b) * starRim.xyz * 0.85
+                    + pow(rimGraze, 16.0) * mix(starRim.xyz, vec3f(2.4, 2.25, 2.05), 0.65) * 1.15)
+                    * (1.0 - within) * smoothstep(2.4e6, 2.2e5, tstart);
     // The pattern is pinned to the point of the front nearest you and grows out of it.
     let pin = away.xyz * gap;
-    for (var k = 0; k < 24; k++) {
+    let ashBias = starRim.w;
+    for (var k = 0; k < 26; k++) {
       let t = tstart + (f32(k) + ign) * ds;
-      if (t > tmax || FT < 0.015) { break; }
-      let p = d * t; let e = p - c; let rs = length(e);
-      let b = burst(e / rs, R, p0, p1, p2, h0, h1, h2);
-      let x = min((R + (base + b.x) * 0.85 - rs) / (th * 1.7), 0.8 + smoothstep(-200.0, 600.0, gap)); last = x;
+      if (t > tmax || FT < 0.012) { break; }
+      let p = d * t; let e = p - c; let rs = length(e); let dirE = e / max(rs, 1.0);
+      let b = burst(dirE, R, p0, p1, p2, h0, h1, h2);
+      let rt1 = textureSampleLevel(n, s, r0.xyz + dirE * 1.15, 0.0).r - 0.48;
+      let x = min((R + (base + b.x) * 0.85 + rt1 * thick * 0.72 - rs) / (th * 1.7), 0.8 + smoothstep(-200.0, 600.0, gap)); last = x;
       let q = p + pin;
-      // Sizes too small to see from here only make noise.
       let fit = log(scales / (t * 0.75 + 300.0)); let w = weights * exp(-fit * fit * 0.3) + 1.0e-5; let ws = w / (w.x + w.y + w.z + w.w);
       var a1 = vec4f(0.46, 0.5, 0.0, 0.45); if (ws.x > 0.05) { a1 = textureSampleLevel(n, s, r0.xyz + q / scales.x, 0.0); }
       var a2 = vec4f(0.46, 0.5, 0.0, 0.45); if (ws.y > 0.05) { a2 = textureSampleLevel(n, s, r1.xyz + q / scales.y, 0.0); }
@@ -156,32 +169,102 @@ fn marchGas(uv: vec2f, depthTex: texture_depth_2d, n: texture_3d<f32>, s: sample
       let ridge = vec4f(a1.b, a2.b, a3.b, a4.b) * (0.4 + 0.6 * min(vec4f(1.0), ws * 2.6));
       var fil = max(max(ridge.x, ridge.y), max(ridge.z, ridge.w));
       let pits = dot(vec4f(a1.a, a2.a, a3.a, a4.a), ws);
-      if (t < 7500.0) { let a5 = textureSampleLevel(n, s, o4.xyz + p / 283.333, 0.0); let k5 = smoothstep(7500.0, 700.0, t); body += (a5.g - 0.5) * 0.38 * k5; fil = mix(fil, fil * 0.55 + a5.b * 0.45, k5); }
-      let rho = smoothstep(0.0, 0.30, x + body - 0.70);
+      if (t < 7500.0) { let a5 = textureSampleLevel(n, s, o4.xyz + p / 283.333, 0.0); let k5 = smoothstep(7500.0, 700.0, t); body += (a5.g - 0.5) * 0.42 * k5; fil = mix(fil, fil * 0.55 + a5.b * 0.45, k5); }
+      let rho = smoothstep(0.0, 0.28, x + body - 0.68);
       if (rho > 0.0) {
-        let hot = clamp(x * 0.92 + (body - 0.5) * 0.98 + core * 0.42 * (1.0 - within) + b.y * 0.35, 0.0, 1.4);
-        // Clean incandescent plasma veins — unified white-gold -> warm amber -> deep ember, ZERO blue/purple speckle!
-        let vein = pow(clamp(fil * 1.04, 0.0, 1.0), 14.0);
-        let col = mix(vec3f(0.26, 0.055, 0.018), mix(vec3f(1.65, 0.62, 0.18), vec3f(3.4, 2.75, 1.95), smoothstep(0.45, 1.12, hot)), smoothstep(0.14, 0.68, hot));
-        // Heavy dark volumetric dust/soot pillars silhouetted in front of the blinding nuclear core (like 04-front.jpg).
-        let dark = smoothstep(0.42, 0.72, pits + (body - 0.5) * 0.32) * (1.0 - smoothstep(0.42, 1.02, x + b.y));
-        var em = col * (hot * hot * 0.16 + vein * 5.2 * (0.12 + hot)) * (1.0 - dark * 0.975) * (0.38 + 0.52 * core * (1.0 - within) + b.y * 0.72);
-        // Warm atmospheric rim scatter inside dark foreground clouds so they read as colossal billowing smoke, not flat holes.
-        em += vec3f(0.016, 0.012, 0.010) * dark;
-        // Pale white-gold electrical discharges flickering along dense filaments.
+        // ---- Beer-Lambert Volcanic Self-Shadowing: 1 fast back-shadow tap deeper toward the dying star! ----
+        let backQ = q - dirE * (th * 0.42);
+        let backOcc = textureSampleLevel(n, s, r1.xyz + backQ / scales.y, 0.0).r * 0.62
+                    + textureSampleLevel(n, s, r0.xyz + backQ / scales.x, 0.0).a * 0.38;
+        let backClear = exp(-smoothstep(0.30, 0.72, backOcc) * 3.1);
+
+        let hot = clamp(x * 0.88 + (body - 0.5) * 0.96 + core * 0.38 * (1.0 - within) + b.y * 0.35, 0.0, 1.4);
+        // Sculptural Worley-eroded dark volcanic obsidian ash cathedrals (thick fronts pitch-dark, thin backlit crests glowing copper!).
+        let dark = smoothstep(0.36, 0.66, (pits + (body - 0.5) * 0.36) * ashBias) * (1.0 - smoothstep(0.46, 1.05, x + b.y));
+        let crest = smoothstep(0.10, 0.42, dark) * smoothstep(0.88, 0.36, dark);
+        let silverLining = backClear * crest;
+
+        // Hairline 3D Voronoi dielectric lightning cracks (facets.w = exact F2 - F1!) buried inside dark ash cavities!
+        let f1 = textureSampleLevel(fac, s, r1.xyz + q / (scales.y * 0.55), 0.0).w;
+        let f2 = textureSampleLevel(fac, s, r2.xyz + q / (scales.z * 0.85), 0.0).w;
+        let crackGate = smoothstep(0.46, 0.80, fil) * smoothstep(0.06, 0.42, x);
+        let voroCrack = (smoothstep(0.065, 0.010, f1) + smoothstep(0.055, 0.008, f2) * 0.65) * crackGate;
+
+        let vein = pow(clamp(fil * 1.04, 0.0, 1.0), 15.0);
+        let furnaceCol = mix(starCore.xyz * 0.16, mix(starCore.xyz, vec3f(3.2, 2.55, 1.75), smoothstep(0.48, 1.12, hot)), smoothstep(0.14, 0.68, hot));
+        var em = furnaceCol * (hot * hot * 0.15 + vein * 4.4 * (0.10 + hot)) * (1.0 - dark * 0.985) * (0.36 + 0.50 * core * (1.0 - within) + b.y * 0.70);
+        // Deep pitch-dark obsidian ash body + burnt-copper backlit volcanic rim glow + cool outer grazing mist!
+        em += vec3f(0.006, 0.005, 0.005) * dark;
+        em += mix(starCore.xyz * 0.55, vec3f(2.4, 1.25, 0.48), silverLining) * silverLining * 0.92;
+        em += starRim.xyz * exp(-max(x, 0.0) * 5.2) * crest * 0.38;
+        // Crisp razor-thin hairline cosmic lightning fractures + storm strike surges!
         let bolt = strike(p, b0, wide.x) + strike(p, b1, wide.y) + strike(p, b2, wide.z);
-        em += vec3f(1.25, 1.08, 0.92) * bolt * (0.12 + vein * 9.0 + (1.0 - dark) * hot * 0.35);
-        let a = 1.0 - exp(-rho * (3.8 - 1.4 * within + dark * 5.8) * ds / th * 1.5);
+        em += vec3f(3.8, 2.6, 1.35) * voroCrack * (0.48 + bolt * 3.2);
+        em += vec3f(1.35, 1.15, 0.95) * bolt * (0.10 + vein * 8.5 + (1.0 - dark) * hot * 0.30);
+
+        let a = 1.0 - exp(-rho * (4.0 - 1.4 * within + dark * 6.8) * ds / th * 1.55);
         F += FT * a * em; at += FT * a * t; seen += FT * a; FT *= 1.0 - a;
       }
     }
-    if (tmax > tstart + th * 2.3 / graze) {
-      // Blinding white-gold heart of the dying star behind the cloud wall.
-      F += FT * mix(vec3f(0.48, 0.16, 0.05), vec3f(2.6, 2.1, 1.45), core) * smoothstep(0.48, 1.0, last); at += FT * (tstart + th); seen += FT; FT *= 1.0 - smoothstep(0.48, 1.0, last);
+    if (tmax > tstart + th * 2.35 / graze) {
+      F += FT * mix(starCore.xyz * 0.25, vec3f(2.4, 1.9, 1.3), core) * smoothstep(0.48, 1.0, last); at += FT * (tstart + th); seen += FT; FT *= 1.0 - smoothstep(0.48, 1.0, last);
     }
+    // Bind the ionized grazing shock-sheath strictly to actual ragged pyroclastic ash lobes (never a bare geometric sphere line!).
+    F += shockSheath * smoothstep(0.06, 0.42, seen);
     tfront = at / max(seen, 1.0e-4);
   }
   var placed = seen < 0.004;
+
+  // ---- Coronal Prominence Loops: twisted semi-circular magnetic plasma arches erupting cleanly off the visible supernova limb! ----
+  var prom = vec3f(0.0);
+  if (gap > 8000.0 && tmax > 12000.0) {
+    let tAnim = o2.w;
+    let refUp = select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(away.y) > 0.9);
+    let sideU = normalize(cross(refUp, away.xyz));
+    let sideV = cross(away.xyz, sideU);
+    // Anchor right on the visible ragged cloud horizon R_vis = R + thick * 0.72!
+    let Rvis = R + thick * 0.72;
+    let cosLimb = clamp(Rvis / max(D, Rvis + 1.0), 0.14, 0.965);
+    let sinLimb = sqrt(max(0.005, 1.0 - cosLimb * cosLimb));
+    for (var m = 0; m < 6; m++) {
+      let fm = f32(m);
+      let phase = fract(tAnim * (0.014 + fm * 0.0031) + fm * 0.17);
+      let life = sin(phase * 3.14159265);
+      if (life < 0.08) { continue; }
+      let ang = fm * 1.047 + 0.12 + sin(tAnim * 0.012 + fm * 2.3) * 0.08;
+      let limbDir = normalize(sideU * cos(ang) + sideV * sin(ang));
+      let footDir = normalize(away.xyz * cosLimb + limbDir * sinLimb);
+      let spanDir = normalize(cross(away.xyz, limbDir));
+      let planeN = normalize(cross(footDir, spanDir));
+      let archCenter = c + footDir * (Rvis * 1.04);
+      let denom = dot(d, planeN);
+      if (abs(denom) < 0.02) { continue; }
+      let tp = dot(archCenter, planeN) / denom;
+      if (tp <= 4000.0 || tp >= tmax) { continue; }
+      let hp = d * tp - archCenter;
+      let lx = dot(hp, spanDir);
+      let ly = dot(hp, footDir);
+      if (ly < -Rvis * 0.04) { continue; }
+      // Colossal solar prominence scale (~15–23% of Rvis): unmistakable semi-circular plasma bridge arching OUT into dark space & back!
+      let archR = Rvis * (0.15 + 0.065 * sin(fm * 2.9 + 0.8)) * (0.72 + 0.36 * phase);
+      let rLoop = length(vec2f(lx, ly));
+      let tubeW = archR * (0.11 + 0.04 * (1.0 - life));
+      let dTube = abs(rLoop - archR);
+      if (dTube > tubeW * 3.2) { continue; }
+      let phi = atan2(ly, lx);
+      let footFade = smoothstep(-0.08, 0.24, sin(phi));
+      // Twisted fibrous solar magnetic flux ropes streaming along the semi-circular arch!
+      let strand1 = textureSampleLevel(n, s, vec3f(phi * 2.0 - tAnim * 0.06 + fm * 0.31, rLoop / max(archR, 1.0) * 3.4, fm * 0.43), 0.0).b;
+      let strand2 = textureSampleLevel(n, s, vec3f(phi * 5.2 + tAnim * 0.08, dTube / max(tubeW, 1.0) * 1.8, fm * 0.71), 0.0).g;
+      let coreRing = exp(-pow(dTube / (tubeW * 0.30), 2.0));
+      let outerMist = exp(-pow(dTube / (tubeW * 1.35), 2.0));
+      let fibers = 0.28 + 1.45 * pow(clamp(strand1 * 0.65 + strand2 * 0.45, 0.0, 1.0), 1.45);
+      let loopCol = mix(starCore.xyz * 1.35, mix(starRim.xyz * 1.4, vec3f(4.2, 2.8, 1.45), 0.78), coreRing);
+      let intensity = (coreRing * 1.45 + outerMist * 0.38) * fibers * footFade * life * (0.75 + 0.45 * misc.w);
+      let behindFront = select(1.0, FT, tp > tfront);
+      prom += loopCol * intensity * behindFront;
+    }
+  }
 
   // ---- Shock waves: thin shells, brightest where you look along them ----
   var ts = vec3f(1.0e9); var sheet = array<vec3f, 3>(vec3f(0.0), vec3f(0.0), vec3f(0.0));
@@ -269,6 +352,7 @@ fn marchGas(uv: vec2f, depthTex: texture_depth_2d, n: texture_3d<f32>, s: sample
     L += T * a * glow; T *= 1.0 - a;
   }
   if (!placed) { L += T * F; T *= FT; }
+  L += prom * (0.35 + 0.65 * T);
   if (sky && T > 0.01) { L += T * deep(d, mu, sunCol, n, s) * air.xyz; }
   if (thickness.x + thickness.y > 0.0) { let h = haze(d, tmax, ign, eye, place, other, lit, thickness, toShadow, shade, n, s, o3.xyz, o4.xyz, -away.xyz); L = h.xyz + h.w * L; T *= h.w; }
   return vec4f(L, T);
@@ -409,7 +493,7 @@ export class Gas {
   private readonly march: THREE.QuadMesh;
   private readonly settle: THREE.QuadMesh;
   private readonly spread: THREE.QuadMesh;
-  private readonly now4 = Object.fromEntries(['right', 'up', 'fwd', 'away', 'o1', 'o2', 'o3', 'o4', 'r0', 'r1', 'r2', 'r3', 'scales', 'weights', 'p0', 'p1', 'p2', 'h0', 'h1', 'h2', 'b0', 'b1', 'b2', 'wide', 'lamp', 'wave', 'misc', 'eye', 'place', 'other', 'lit', 'thickness'].map((k) => [k, uniform(new THREE.Vector4())])) as unknown as Record<string, { value: THREE.Vector4 }>;
+  private readonly now4 = Object.fromEntries(['right', 'up', 'fwd', 'away', 'o1', 'o2', 'o3', 'o4', 'r0', 'r1', 'r2', 'r3', 'scales', 'weights', 'p0', 'p1', 'p2', 'h0', 'h1', 'h2', 'b0', 'b1', 'b2', 'wide', 'lamp', 'wave', 'misc', 'starRim', 'starCore', 'eye', 'place', 'other', 'lit', 'thickness'].map((k) => [k, uniform(new THREE.Vector4())])) as unknown as Record<string, { value: THREE.Vector4 }>;
   private readonly land = Object.fromEntries(['landA', 'landB', 'lookA', 'lookB'].map((k) => [k, uniform(new THREE.Matrix4())])) as unknown as Record<string, { value: THREE.Matrix4 }>;
   private readonly air = uniform(new THREE.Vector4(1, 1, 1, 1));
   private readonly toShadow = uniform(new THREE.Matrix4());
@@ -440,9 +524,11 @@ export class Gas {
     }
     this.full = this.target();
     const quad = (node: unknown) => { const m = new THREE.NodeMaterial(); m.fragmentNode = node as never; m.depthTest = m.depthWrite = false; return new THREE.QuadMesh(m); };
-    const n3 = texture3D(noise), dt = texture(depth) as never;
+    const n3 = texture3D(noise), f3 = texture3D(this.facets), dt = texture(depth) as never;
     const call = (f: unknown, args: Record<string, unknown>) => (f as (a: Record<string, unknown>) => unknown)(args);
-    this.march = quad(call(marchCode, { uv: uv(), depthTex: dt, n: n3, s: sampler(n3 as never), ...u, ...this.land, air: this.air, toShadow: this.toShadow, shade: this.shade }));
+    u.starRim.value.set(0.52, 0.72, 0.96, 1.02);
+    u.starCore.value.set(1.62, 0.64, 0.20, 1.0);
+    this.march = quad(call(marchCode, { uv: uv(), depthTex: dt, n: n3, fac: f3, s: sampler(n3 as never), ...u, ...this.land, air: this.air, toShadow: this.toShadow, shade: this.shade }));
     this.old = texture(this.hist[0].texture);
     this.settled = texture(this.hist[1].texture);
     this.settle = quad(call(settleCode, { uv: uv(), now: texture(this.now.texture), old: this.old, depthTex: dt, s: sampler(this.old as never), right: u.right, up: u.up, fwd: u.fwd, was: this.was, moved: this.moved }));
@@ -455,6 +541,12 @@ export class Gas {
       const make = Fn(() => { textureStore(to, at, (code as unknown as (a: object) => ReturnType<typeof vec4>)({ c: at.toVec3().add(0.5) })).toWriteOnly(); });
       await this.renderer.computeAsync(make().compute(N ** 3));
     }
+  }
+
+  /** Apply this run's dying progenitor star genome to the supernova shader. */
+  setStar(g: StarGenome) {
+    this.now4.starRim.value.set(g.rimTint[0], g.rimTint[1], g.rimTint[2], g.ashScale);
+    this.now4.starCore.value.set(g.coreTint[0], g.coreTint[1], g.coreTint[2], 1);
   }
 
   resize(w: number, h: number) {
@@ -479,15 +571,15 @@ export class Gas {
     });
   }
 
-  /** Tell the shader which regions are near, measured from the camera, and tint the far sky by the one you're in. */
+  /** Tell the shader which regions are near, measured from the camera, using each region's unique continuous BiomeGenome. */
   private lands(w: OpenWorld, x: number, y: number, z: number) {
     const { landA, landB, lookA, lookB } = this.land, sky = this.air.value, k = [0, 0, 0]; let sum = 0, near = 0, veil = 0;
     w.regions.forEach((g, i) => {
-      const at = i < 4 ? landA : landB, look = i < 4 ? lookA : lookB, o = (i & 3) * 4, l = LOOKS[g.kind], dx = g.pos.x - x, dy = g.pos.y - y, dz = g.pos.z - z, d = Math.hypot(dx, dy, dz);
+      const at = i < 4 ? landA : landB, look = i < 4 ? lookA : lookB, o = (i & 3) * 4, l = g.genome, dx = g.pos.x - x, dy = g.pos.y - y, dz = g.pos.z - z, d = Math.hypot(dx, dy, dz);
       if (!i) near = d;
       at.value.elements.splice(o, 4, dx, dy, dz, near);
       look.value.elements.splice(o, 4, ...l.gas, l.more);
-      const f = Math.exp((near - d) / 40000); sum += f; l.air.forEach((c, j) => { k[j] += c * f; }); veil += (l.veil ?? 1.2) * f;
+      const f = Math.exp((near - d) / 40000); sum += f; l.air.forEach((c, j) => { k[j] += c * f; }); veil += l.veil * f;
     });
     sky.set(k[0] / sum, k[1] / sum, k[2] / sum, veil / sum);
   }
@@ -541,15 +633,6 @@ export class Gas {
 }
 /** How much light a hundred metres of each kind of place takes out. */
 const DUSTY: Record<SiteKind, number> = { canyon: 1 / 6800, belt: 1 / 15000, wreck: 1 / 20000, graveyard: 1 / 17000, station: 1 / 22000 };
-/** Each kind of region: what colour its gas is, and how much more of it there is than out in the open. */
-const LOOKS: Record<RegionKind, { gas: [number, number, number]; more: number; veil?: number; air: [number, number, number] }> = {
-  slate: { gas: [0.96, 1.0, 1.06], more: 0.0, veil: 1.05, air: [0.96, 1.0, 1.06] },
-  dust: { gas: [1.85, 1.48, 1.12], more: 0.11, veil: 2.2, air: [1.32, 1.06, 0.82] },
-  ice: { gas: [0.84, 1.04, 1.16], more: 0.04, veil: 1.25, air: [0.88, 1.06, 1.16] },
-  yard: { gas: [1.04, 0.99, 0.94], more: 0.04, veil: 1.4, air: [1.08, 1.03, 0.96] },
-  canyon: { gas: [1.18, 1.02, 0.86], more: 0.04, veil: 1.6, air: [1.16, 1.02, 0.88] },
-  rings: { gas: [1.0, 0.97, 1.06], more: -0.06, veil: 1.0, air: [0.96, 0.96, 1.05] },
-};
 /** Banks of gas are lit from this side as well as from the star. */
 const SIDE = new THREE.Vector3(0.85, 0.75, -0.2);
 export const START_GAP = O.front.gap;

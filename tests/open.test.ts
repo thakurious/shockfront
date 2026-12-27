@@ -1,10 +1,10 @@
-import { Vector3 } from 'three';
+import { Euler, Quaternion, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
 import { OpenBot } from '../src/sim/openBot';
 import { agility, HELM } from '../src/sim/helm';
 import { O, OpenWorld } from '../src/sim/openWorld';
 import { ROCK_SHAPES, shapeOf } from '../src/sim/rockShape';
-import { distToHulk, KM, SHIP_CLASSES, Space, type HullClass } from '../src/sim/space';
+import { distToHulk, hillClearance, KM, SHIP_CLASSES, Space, type HullClass } from '../src/sim/space';
 import { vessel, type HullSpec } from '../src/forge/vessel';
 import { ARRIVE, capitalParts, commission, KIND, MASS, spawnEnemy } from '../src/sim/enemies';
 import { ballsOf } from '../src/sim/space';
@@ -24,11 +24,43 @@ describe('a space made from one number', () => {
     expect(show(a, far)).toEqual(show(b, far));
     expect(show(new Space(43), home)).not.toEqual(show(a, home));
   });
-  it('always starts with a wreck and a field ahead of you', () => {
+  it('starts with varied seeded sites and opening biomes ahead of you on every run', () => {
+    const startKinds = new Set<string>(), startRegions = new Set<string>();
     for (let seed = 1; seed < 30; seed++) {
-      const near = new Space(seed).sitesNear(new Vector3(), O.see), wreck = near.find((s) => s.id === '0,0,-1'), belt = near.find((s) => s.id === '0,0,-2');
-      expect(wreck?.kind).toBe('wreck'); expect(wreck!.pos.z).toBeLessThan(0);
-      expect(belt?.kind).toBe('belt');
+      const s = new Space(seed);
+      const near = s.sitesNear(new Vector3(), O.see), first = near.find((x) => x.id === '0,0,-1'), second = near.find((x) => x.id === '0,0,-2');
+      expect(first).toBeDefined(); expect(first!.pos.z).toBeLessThan(0);
+      expect(second).toBeDefined();
+      startKinds.add(first!.kind);
+      startRegions.add(s.regionsNear(new Vector3(), 1)[0].kind);
+    }
+    expect(startKinds.size).toBeGreaterThanOrEqual(3);
+    expect(startRegions.size).toBeGreaterThanOrEqual(4);
+  });
+  it('gives same-type biomes distinct continuous genomes and seeds comets, beacons, and Lagrange Trojans', () => {
+    const s = new Space(42);
+    const sameType = new Map<string, string[]>();
+    for (let z = 0; z >= -18; z--) {
+      const reg = s.regionsNear(new Vector3(0, 0, z * 900 * KM), 1)[0];
+      const sig = `${reg.genome.gas.map((x) => x.toFixed(3)).join(',')}:${reg.genome.veil.toFixed(3)}`;
+      const arr = sameType.get(reg.kind) ?? [];
+      if (!arr.includes(sig)) arr.push(sig);
+      sameType.set(reg.kind, arr);
+    }
+    expect([...sameType.values()].some((arr) => arr.length >= 2)).toBe(true);
+    expect(s.systemComets.length).toBeGreaterThanOrEqual(3);
+    expect(s.systemBeacons.length).toBeGreaterThanOrEqual(2);
+    expect(s.trojanSites.length).toBeGreaterThanOrEqual(2);
+    // Cryo-methane ice regions cool weapons significantly faster than baseline.
+    const w = quiet(42);
+    let icePos: Vector3 | null = null;
+    for (let z = 0; z >= -24 && !icePos; z--) {
+      const p = new Vector3(0, 0, z * 900 * KM);
+      if (w.space.regionsNear(p, 1)[0].kind === 'ice') icePos = p;
+    }
+    if (icePos) {
+      w.regions = w.space.regionsNear(icePos);
+      expect(w.regionCooling).toBeGreaterThan(1.5);
     }
   });
   it('never puts rocks inside hulls', () => {
@@ -37,6 +69,36 @@ describe('a space made from one number', () => {
   it('has rock shapes that stay near their stated size', () => {
     const d = new Vector3();
     for (let k = 0; k < ROCK_SHAPES; k++) for (let i = 0; i < 400; i++) { const r = shapeOf(k)(d.randomDirection()); expect(r).toBeGreaterThan(0.2); expect(r).toBeLessThan(1.35); }
+  });
+  it('builds a vast, unique astrophysical star system obeying Hill spheres, Roche rings, and coplanar equatorial moons', () => {
+    const vistas = new Set<string>();
+    for (let seed = 1; seed <= 30; seed++) {
+      const s = new Space(seed);
+      const majors = s.systemWorlds.filter((p) => p.kind === 'giant');
+      const moons = s.systemWorlds.filter((p) => p.kind === 'moon');
+      expect(majors.length).toBeGreaterThanOrEqual(5);
+      // Opening vista must vary across seeds (no identical hardcoded planet!).
+      vistas.add(`${majors[0].archetype}:${Math.round(majors[0].pos.x / KM)}:${Math.round(majors[0].pos.y / KM)}`);
+      // Inner scorched zone (zone 1) must NEVER hold volatile icy rings.
+      for (const m of majors) if (m.zone === 1) expect(m.ring).toBe(false);
+      // Strict Hill-sphere separation between EVERY pair of major planets across the entire vast system!
+      for (let i = 0; i < majors.length; i++) {
+        for (let j = i + 1; j < majors.length; j++) {
+          expect(majors[i].pos.distanceTo(majors[j].pos)).toBeGreaterThanOrEqual(hillClearance(majors[i].radius, majors[j].radius) - 1);
+        }
+      }
+      // Every moon must orbit outside parent rings (> 3.4*R if ringed) and strictly coplanar with its parent's axial tilt!
+      for (const moon of moons) {
+        const parent = majors.find((m) => m.seed === moon.parentSeed)!;
+        expect(parent).toBeDefined();
+        const rel = moon.pos.clone().sub(parent.pos);
+        const dist = rel.length();
+        expect(dist).toBeGreaterThan(parent.radius * (parent.ring ? 3.4 : 2.5));
+        const tiltUp = new Vector3(0, 1, 0).applyQuaternion(new Quaternion().setFromEuler(new Euler(...parent.tilt)));
+        expect(Math.abs(rel.dot(tiltUp)) / dist).toBeLessThan(0.12);
+      }
+    }
+    expect(vistas.size).toBeGreaterThan(22);
   });
 });
 

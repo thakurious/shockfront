@@ -11,7 +11,7 @@ import { Trail, View, type ShipView } from '../render/view';
 import { T } from '../tuning';
 import type { OpenWorld } from '../sim/openWorld';
 import { CLIFF_SHAPES, ROCK_SHAPES, shapeOf } from '../sim/rockShape';
-import { KM, rigAt, type Planet, type RegionKind, type Rock, type Site, type SiteKind } from '../sim/space';
+import { KM, rigAt, type Beacon, type Comet, type Planet, type RegionKind, type Rock, type Site, type SiteKind } from '../sim/space';
 import type { Body, Enemy, EnemyType, Mine, SimEvent } from '../sim/types';
 import type { World } from '../sim/world';
 import { NOZZLES } from '../forge/fighter';
@@ -39,7 +39,7 @@ const v = new THREE.Vector3(), v2 = new THREE.Vector3(), v3 = new THREE.Vector3(
 const LODS = [{ detail: 38, max: 40 }, { detail: 11, max: 160 }, { detail: 3, max: 900 }];
 const FX = 1;
 /** Which of the six scanned stones each region is mostly made of. */
-const STONE: Record<RegionKind, [number, number]> = { slate: [0, 1], dust: [3, 2], ice: [1, 0], yard: [4, 0], canyon: [0, 4], rings: [5, 1] };
+const STONE: Record<RegionKind, [number, number]> = { slate: [0, 1], dust: [3, 2], ice: [1, 0], yard: [4, 0], canyon: [0, 4], rings: [5, 1], plasma: [1, 5], void: [0, 5] };
 /** How many steps the light shafts take towards the star. */
 const SHAFTS = 12;
 /** Where the piece came off the moon. */
@@ -60,6 +60,8 @@ export class OpenView extends View {
   private batches: RockBatch[][] = [];
   private readonly wreckMeshes = new Map<string, THREE.Mesh[]>();
   private readonly worldMeshes = new Map<Planet, THREE.Group>();
+  private readonly cometMeshes = new Map<Comet, THREE.Group>();
+  private readonly beaconMeshes = new Map<Beacon, THREE.Group>();
   private hardware!: THREE.MeshStandardNodeMaterial;
   private guns!: THREE.MeshStandardNodeMaterial;
   private wreckMat!: THREE.MeshStandardNodeMaterial;
@@ -339,6 +341,8 @@ export class OpenView extends View {
     this.beams = [];
     this.fresh = true;
     this.offset.set(0, 0, 0); this.sway.set(0, 0, 0);
+    this.visRoll = 0; this.visPitch = 0; this.visYaw = 0;
+    if ('space' in w) this.gas.setStar((w as OpenWorld).space.starGenome);
     this.aimQuat(w, this.shipQuat);
     for (const t of this.trails) t.pts = [];
     this.ship.visible = true;
@@ -348,6 +352,10 @@ export class OpenView extends View {
     this.dying = [];
     for (const g of this.worldMeshes.values()) retire(g);
     this.worldMeshes.clear();
+    for (const g of this.cometMeshes.values()) retire(g);
+    this.cometMeshes.clear();
+    for (const g of this.beaconMeshes.values()) retire(g);
+    this.beaconMeshes.clear();
     for (const m of this.built.values()) this.discard(m);
     this.built.clear();
     this.flash.value = 0;
@@ -882,6 +890,102 @@ export class OpenView extends View {
     }
     // Kept well past the point of use, so flying to and fro across a border doesn't make them twice.
     for (const [p, g] of this.worldMeshes) if (!w.planets.includes(p)) { g.visible = false; if (this.worldMeshes.size > 16) { retire(g); this.worldMeshes.delete(p); } }
+    this.syncPhenomena(w);
+  }
+
+  /** Tapered volumetric cone with narrow apex at z=0 (origin) fanning smoothly outward to z=1! */
+  private readonly tailGeo = (() => {
+    const g = new THREE.ConeGeometry(1, 1, 40, 1, true);
+    g.rotateX(-Math.PI / 2);
+    g.translate(0, 0, 0.5);
+    return g;
+  })();
+
+  /** Render active comets (craggy nucleus + glowing coma + wispy star-aligned ion & dust tails) and rotating pulsar beacons. */
+  private syncPhenomena(w: OpenWorld) {
+    for (const cm of w.comets) {
+      let g = this.cometMeshes.get(cm);
+      if (!g) {
+        g = new THREE.Group();
+        const nucMat = new THREE.MeshBasicNodeMaterial();
+        const nn = normalize(positionGeometry);
+        const grit = texture3D(this.gas.noise, nn.mul(2.4), 0).x;
+        const sunL = nn.dot(normalize(cm.pos.clone().sub(w.star).negate())).clamp(0, 1);
+        nucMat.colorNode = vec3(0.32, 0.36, 0.42).mul(grit.mul(0.55).add(0.45)).mul(sunL.mul(0.85).add(0.06));
+        const nuc = new THREE.Mesh(this.chip, nucMat);
+        nuc.scale.setScalar(cm.radius);
+        // Soft volumetric coma halo wrapped around the icy nucleus
+        const comaMat = new THREE.MeshBasicNodeMaterial({ transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.BackSide });
+        const comaRim = normalize(cameraPosition.sub(positionWorld)).dot(normalWorld).abs().pow(2.6);
+        comaMat.colorNode = vec3(0.55, 0.85, 1.15).mul(comaRim).mul(0.65);
+        const coma = new THREE.Mesh(this.globe, comaMat);
+        coma.scale.setScalar(cm.radius * 2.4);
+        const makeTail = (col: [number, number, number], width: number, len: number, gain: number) => {
+          const mat = new THREE.MeshBasicNodeMaterial({ transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+          // With rotateX(-PI/2), uv.y = 1 is the apex at the nucleus and uv.y = 0 is the wide tail tip!
+          const distFrac = float(1).sub(uv().y); // 0 at nucleus -> 1 at tail end
+          const ndv = normalize(cameraPosition.sub(positionWorld)).dot(normalWorld).abs();
+          const softEdge = ndv.pow(3.2); // Feathers cleanly to 0 at edges -> ZERO hard geometric cone borders!
+          const wisp = texture3D(this.gas.noise, vec3(uv().x.mul(3.0), distFrac.mul(2.8).sub(time.mul(0.06)), float((cm.seed % 17) * 0.11)), 0);
+          const streaks = wisp.z.mul(0.65).add(wisp.y.mul(0.35)).pow(1.4).mul(1.35).add(0.18);
+          const fade = smoothstep(0.0, 0.08, distFrac).mul(smoothstep(1.0, 0.04, distFrac).pow(1.45));
+          mat.colorNode = vec3(col[0], col[1], col[2]).mul(softEdge).mul(fade).mul(streaks).mul(gain);
+          const m = new THREE.Mesh(this.tailGeo, mat);
+          m.scale.set(width, width, len);
+          m.frustumCulled = false; m.renderOrder = 2;
+          return m;
+        };
+        const ionTail = makeTail([0.42, 0.78, 1.25], cm.radius * 2.4, cm.tailLen, 0.48);
+        const dustTail = makeTail([0.85, 0.72, 0.56], cm.radius * 5.2, cm.tailLen * 0.76, 0.28);
+        const awayStar = cm.pos.clone().sub(w.star).normalize();
+        ionTail.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), awayStar);
+        const dustDir = awayStar.clone().multiplyScalar(0.80).addScaledVector(cm.velDir, -0.38).normalize();
+        dustTail.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), dustDir);
+        g.add(nuc, coma, ionTail, dustTail);
+        this.scene.add(g);
+        this.cometMeshes.set(cm, g);
+      }
+      g.position.copy(cm.pos).sub(w.origin);
+      g.visible = !cm.gone && g.position.length() < 2200 * KM;
+    }
+    for (const [cm, g] of this.cometMeshes) if (!w.comets.includes(cm)) g.visible = false;
+
+    for (const bc of w.beacons) {
+      let g = this.beaconMeshes.get(bc);
+      if (!g) {
+        g = new THREE.Group();
+        const core = new THREE.Mesh(this.globe, new THREE.MeshBasicNodeMaterial({ color: 0xd8f4ff }));
+        core.scale.setScalar(16);
+        const haloMat = new THREE.MeshBasicNodeMaterial({ transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.BackSide });
+        haloMat.colorNode = vec3(0.45, 0.85, 1.35).mul(normalize(cameraPosition.sub(positionWorld)).dot(normalWorld).abs().pow(3.0)).mul(0.85);
+        const halo = new THREE.Mesh(this.globe, haloMat); halo.scale.setScalar(62);
+        const beamMat = new THREE.MeshBasicNodeMaterial({ transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+        const distFrac = float(1).sub(uv().y); // 0 at beacon core -> 1 at beam tip
+        const ndv = normalize(cameraPosition.sub(positionWorld)).dot(normalWorld).abs();
+        const pulse = texture3D(this.gas.noise, vec3(uv().x.mul(2.0), distFrac.mul(4.0).sub(time.mul(0.65)), 0.3), 0).z;
+        const fade = smoothstep(0.0, 0.04, distFrac).mul(smoothstep(1.0, 0.06, distFrac).pow(1.4));
+        beamMat.colorNode = vec3(0.38, 0.78, 1.38).mul(ndv.pow(3.4)).mul(fade).mul(pulse.mul(0.75).add(0.45)).mul(0.62);
+        const b1 = new THREE.Mesh(this.tailGeo, beamMat); b1.scale.set(165, 165, bc.reach); b1.frustumCulled = false;
+        const b2 = new THREE.Mesh(this.tailGeo, beamMat); b2.scale.set(165, 165, bc.reach); b2.rotation.y = Math.PI; b2.frustumCulled = false;
+        const spinGrp = new THREE.Group();
+        spinGrp.add(b1, b2);
+        g.userData.spin = spinGrp;
+        g.add(core, halo, spinGrp);
+        this.scene.add(g);
+        this.beaconMeshes.set(bc, g);
+      }
+      g.position.copy(bc.pos).sub(w.origin);
+      g.visible = !bc.gone && g.position.length() < 450 * KM;
+      if (g.visible) {
+        const ref = Math.abs(bc.axis.y) > 0.9 ? v.set(1, 0, 0) : v.set(0, 1, 0);
+        const u = v2.crossVectors(ref, bc.axis).normalize();
+        const vv = v3.crossVectors(bc.axis, u);
+        const ang = bc.phase + w.time * bc.rate;
+        const dir = u.multiplyScalar(Math.cos(ang)).addScaledVector(vv, Math.sin(ang)).normalize();
+        (g.userData.spin as THREE.Group).quaternion.setFromUnitVectors(v.set(0, 0, 1), dir);
+      }
+    }
+    for (const [bc, g] of this.beaconMeshes) if (!w.beacons.includes(bc)) g.visible = false;
   }
 
   private readonly globe = new THREE.SphereGeometry(1, 128, 96);
@@ -935,94 +1039,106 @@ export class OpenView extends View {
 
   private makeGiant(p: Planet): THREE.Group {
     const g = new THREE.Group(), sun = uniform(new THREE.Vector3(0, 0, 1)), star = uniform(new THREE.Vector3(0, 0, 1)), scorch = uniform(0), engulf = uniform(0), { noise, facets } = this.gas;
-    const tilt = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.42, 0, 0.3 + (p.seed % 7) * 0.05)), un = tilt.clone().invert();
+    // Use the planet's astrophysical axial tilt directly so rings & coplanar equatorial moons share one exact plane!
+    const tilt = new THREE.Quaternion().setFromEuler(new THREE.Euler(p.tilt[0], p.tilt[1], p.tilt[2])), un = tilt.clone().invert();
     g.userData.sun = sun.value; g.userData.star = star.value; g.userData.scorch = scorch; g.userData.engulf = engulf;
-    const solid = !p.ring && p.seed % 3 === 1;
+    const arch = p.archetype;
+    const solid = arch === 'molten' || arch === 'barren' || arch === 'terrestrial';
     const k = float((p.seed % 97) / 97), mat = new THREE.MeshBasicNodeMaterial(), n = normalize(positionGeometry);
-    const swirl = texture3D(noise, n.mul(vec3(0.85, 2.2, 0.85)).add(k), 0);
-    const mid = texture3D(noise, n.mul(vec3(2.2, 6.5, 2.2)).add(swirl.xyz.mul(0.28)).add(k.add(0.4)), 0);
-    const fine = texture3D(noise, n.mul(vec3(6.0, 16.0, 6.0)).add(mid.xyz.mul(0.14)).add(k.add(0.71)), 0);
+    const swirl = texture3D(noise, n.mul(vec3(1.1, 2.8, 1.1)).add(k), 0);
+    const mid = texture3D(noise, n.mul(vec3(2.8, 7.6, 2.8)).add(swirl.xyz.mul(0.32)).add(k.add(0.4)), 0);
+    const fine = texture3D(noise, n.mul(vec3(7.5, 19.0, 7.5)).add(mid.xyz.mul(0.18)).add(k.add(0.71)), 0);
     const warp = swirl.xyz.sub(0.5).mul(0.24);
-    const macroFac = texture3D(facets, n.mul(1.25).add(warp).add(k), 0);
-    const lat = n.y.add(swirl.y.sub(0.5).mul(0.095)).add(mid.y.sub(0.5).mul(0.036)).add(fine.y.sub(0.5).mul(0.012));
-    const band = texture3D(noise, vec3(0.31, lat.mul(1.35).add(k), 0.17), 0), thin = texture3D(noise, vec3(0.61, lat.mul(5.2).add(k), 0.47), 0);
-    const look = WORLDS[p.seed % WORLDS.length], [dark, pale, third] = look.map((c) => vec3(...c));
-    const gas = mix(mix(dark, pale, smoothstep(0.22, 0.72, band.y)), third, smoothstep(0.46, 0.82, thin.x).mul(0.75)).mul(mid.x.mul(0.32).add(0.78)).mul(fine.z.mul(0.22).add(0.88));
-    const land = texture3D(noise, n.mul(0.45).add(k), 0), rough = texture3D(noise, n.mul(1.85).add(k), 0), high = land.x.mul(0.58).add(rough.x.mul(0.32)).add(fine.x.mul(0.14));
-    const ground = mix(mix(dark.mul(0.48), dark, smoothstep(0.34, 0.5, high)), pale.mul(0.95), smoothstep(0.5, 0.68, high)).mul(rough.w.mul(0.7).add(0.55)).mul(fine.w.mul(0.4).add(0.75));
-    const cover = smoothstep(0.54, 0.76, texture3D(noise, n.mul(vec3(0.65, 1.0, 0.65)).add(k.add(0.23)), 0).z.mul(0.55).add(rough.y.mul(0.25)).add(fine.z.mul(0.28)));
-    const base = solid ? mix(ground, vec3(0.80, 0.80, 0.78), cover.mul(0.82)) : gas;
+    const macroFac = texture3D(facets, n.mul(1.35).add(warp).add(k), 0);
+    const lat = n.y.add(swirl.y.sub(0.5).mul(0.085)).add(mid.y.sub(0.5).mul(0.038)).add(fine.y.sub(0.5).mul(0.014));
+    const band = texture3D(noise, vec3(0.31, lat.mul(1.65).add(k), 0.17), 0), thin = texture3D(noise, vec3(0.61, lat.mul(5.8).add(k), 0.47), 0);
+    // Archetype-accurate Cassini/NASA mineral palettes!
+    const look = arch === 'iceGiant'
+      ? [[0.22, 0.30, 0.38], [0.54, 0.64, 0.72], [0.34, 0.44, 0.54]]
+      : arch === 'molten'
+      ? [[0.09, 0.08, 0.085], [0.22, 0.18, 0.16], [0.34, 0.22, 0.14]]
+      : arch === 'barren'
+      ? [[0.18, 0.17, 0.16], [0.46, 0.42, 0.38], [0.30, 0.24, 0.20]]
+      : WORLDS[p.seed % WORLDS.length];
+    const [dark, pale, third] = look.map((c) => vec3(c[0], c[1], c[2]));
+    const gas = mix(mix(dark, pale, smoothstep(0.22, 0.74, band.y)), third, smoothstep(0.44, 0.82, thin.x).mul(0.72)).mul(mid.x.mul(0.38).add(0.74)).mul(fine.z.mul(0.28).add(0.84));
+    const land = texture3D(noise, n.mul(0.48).add(k), 0), rough = texture3D(noise, n.mul(1.95).add(k), 0), high = land.x.mul(0.58).add(rough.x.mul(0.32)).add(fine.x.mul(0.14));
+    const ground = mix(mix(dark.mul(0.48), dark, smoothstep(0.34, 0.5, high)), pale.mul(0.95), smoothstep(0.5, 0.68, high)).mul(rough.w.mul(0.72).add(0.54)).mul(fine.w.mul(0.42).add(0.74));
+    const cover = arch === 'terrestrial'
+      ? smoothstep(0.52, 0.75, texture3D(noise, n.mul(vec3(0.65, 1.0, 0.65)).add(k.add(0.23)), 0).z.mul(0.55).add(rough.y.mul(0.25)).add(fine.z.mul(0.28)))
+      : float(0);
+    const base = solid ? mix(ground, vec3(0.78, 0.78, 0.76), cover.mul(0.82)) : gas;
     const turned = uniform(new THREE.Vector3()).onRenderUpdate(() => v3.copy(sun.value).applyQuaternion(un).clone() as never);
     const starLocal = uniform(new THREE.Vector3()).onRenderUpdate(() => v3.copy(star.value).applyQuaternion(un).clone() as never);
-    // Monumental crisp terminator (like 03-planet.jpg): half in velvety shadow, delicate warm twilight edge.
-    const to = dot(n, turned), day = smoothstep(-0.02, 0.72, to).pow(1.25), dusk = smoothstep(-0.06, 0.04, to).mul(smoothstep(0.26, 0.03, to));
-    const rich = base.pow(1.45).mul(1.45);
-    const night = rich.mul(vec3(0.006, 0.008, 0.011));
+    // Monumental crisp terminator: half in velvety shadow, delicate warm twilight edge.
+    const to = dot(n, turned), day = smoothstep(-0.02, 0.74, to).pow(1.25), dusk = smoothstep(-0.06, 0.04, to).mul(smoothstep(0.26, 0.03, to));
+    const rich = base.pow(1.42).mul(1.42);
+    const night = rich.mul(vec3(0.005, 0.007, 0.010));
+    // Tidally baked inner-belt molten worlds glow faintly through tectonic magma fissures even before the wave arrives!
+    const magmaFissure = arch === 'molten' ? smoothstep(0.11, 0.0, macroFac.w).mul(rough.z.mul(0.65).add(0.35)).mul(vec3(2.4, 0.85, 0.22)).mul(0.65) : vec3(0);
     // ---- Clean, Astronomically Sharp Surface Incineration Wave (Zero Cartoon Vertex Bulge!) ----
     const starCos = dot(n, starLocal);
     const frontCos = mix(float(1.14), float(-1.20), engulf);
     const waveWobble = swirl.x.sub(0.5).mul(0.14).add(mid.y.sub(0.5).mul(0.06));
     const dist = starCos.add(waveWobble).sub(frontCos);
-    const shockLip = dist.div(0.065).mul(dist.div(0.065)).negate().exp().mul(smoothstep(0.01, 0.14, engulf));
-    const swept = smoothstep(-0.04, 0.12, dist).mul(smoothstep(0.01, 0.12, engulf));
+    const shockLip = dist.div(0.055).mul(dist.div(0.055)).negate().exp().mul(smoothstep(0.01, 0.14, engulf));
+    const swept = smoothstep(-0.04, 0.11, dist).mul(smoothstep(0.01, 0.12, engulf));
     const afterglow = dist.max(0).mul(-2.4).exp();
 
     const faceStar = smoothstep(0.05, 0.90, starCos);
     const precursor = vec3(2.1, 0.95, 0.35).mul(faceStar.pow(2.0)).mul(smoothstep(0.15, 0.95, scorch)).mul(0.38);
     const plasmaWake = smoothstep(0.22, 0.88, mid.z.mul(0.55).add(band.y.mul(0.45)).add(swirl.z.mul(0.30)));
-    const gasIgnite = mix(vec3(0.45, 0.11, 0.03), vec3(3.2, 1.85, 0.75), afterglow.mul(0.75).add(plasmaWake.mul(0.25))).mul(plasmaWake.mul(0.95).add(0.35)).mul(swept);
+    const gasIgnite = mix(vec3(0.38, 0.09, 0.024), vec3(2.8, 1.55, 0.62), afterglow.mul(0.75).add(plasmaWake.mul(0.25))).mul(plasmaWake.mul(0.95).add(0.35)).mul(swept);
     const rockLava = smoothstep(0.13, 0.0, macroFac.w).add(fine.z.pow(6.5).mul(0.45)).clamp(0, 1);
-    const rockIgnite = mix(vec3(0.04, 0.02, 0.018), vec3(3.8, 2.0, 0.65), rockLava.mul(0.75).add(afterglow.mul(0.5)).clamp(0, 1)).mul(swept);
-    const shockFire = vec3(4.6, 3.3, 1.85).mul(shockLip).mul(mid.z.mul(0.45).add(0.75));
-    const untouched = rich.mul(day.mul(0.72)).add(night).add(vec3(0.72, 0.30, 0.12).mul(dusk).mul(0.22));
-    const rimCol = mix(vec3(0.62, 0.66, 0.74), vec3(3.0, 2.05, 1.15), smoothstep(0.12, 0.88, scorch));
-    const rimLight = rimCol.mul(limb(3.4)).mul(day.add(faceStar.mul(scorch)).clamp(0, 1.4)).mul(0.36);
+    const rockIgnite = mix(vec3(0.04, 0.02, 0.018), vec3(3.6, 1.85, 0.58), rockLava.mul(0.75).add(afterglow.mul(0.5)).clamp(0, 1)).mul(swept);
+    const shockFire = vec3(4.2, 3.1, 1.85).mul(shockLip).mul(mid.z.mul(0.45).add(0.75));
+    const untouched = rich.mul(day.mul(0.74)).add(night).add(magmaFissure).add(vec3(0.72, 0.30, 0.12).mul(dusk).mul(0.20));
+    const rimCol = mix(arch === 'iceGiant' ? vec3(0.54, 0.74, 0.92) : vec3(0.60, 0.66, 0.76), vec3(3.0, 2.05, 1.15), smoothstep(0.12, 0.88, scorch));
+    const rimLight = rimCol.mul(limb(3.8)).mul(day.add(faceStar.mul(scorch)).clamp(0, 1.4)).mul(0.40);
     mat.colorNode = mix(untouched, solid ? rockIgnite : gasIgnite, swept.mul(0.88)).add(precursor).add(shockFire).add(rimLight);
     const seen = float(1).sub(perObject('hidden'));
     mat.transparent = false; mat.opacityNode = seen;
     const ball = new THREE.Mesh(this.globe, mat);
     ball.userData = { solid: true, hidden: 0 };
-    ball.quaternion.copy(tilt); ball.scale.set(1, 0.94, 1).multiplyScalar(p.radius);
+    ball.quaternion.copy(tilt); ball.scale.set(1, solid ? 0.99 : 0.94, 1).multiplyScalar(p.radius);
     g.userData.ball = ball;
     // Clean razor-thin atmospheric limb + searing golden eclipse corona when the supernova hits!
     const air = new THREE.MeshBasicNodeMaterial({ transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.BackSide });
     const lip = normalize(cameraPosition.sub(positionWorld)).dot(normalWorld).abs();
-    const normalGlow = vec3(0.55, 0.62, 0.72).mul(smoothstep(0, 0.32, lip).pow(2.4)).mul(smoothstep(-0.2, 0.55, to)).mul(0.45);
+    const normalGlow = (arch === 'iceGiant' ? vec3(0.46, 0.70, 0.92) : vec3(0.55, 0.62, 0.72)).mul(smoothstep(0, 0.32, lip).pow(2.4)).mul(smoothstep(-0.2, 0.55, to)).mul(solid && arch !== 'terrestrial' ? 0.18 : 0.45);
     const bowGlow = vec3(3.4, 2.15, 1.1).mul(smoothstep(0, 0.50, lip).pow(2.2)).mul(smoothstep(-0.15, 0.80, starCos)).mul(smoothstep(0.08, 0.95, scorch).add(engulf.mul(0.45))).mul(1.65);
     air.colorNode = normalGlow.add(bowGlow).mul(seen).mul(float(1).sub(engulf.mul(0.75)));
     const shell = new THREE.Mesh(this.globe, air);
-    shell.quaternion.copy(tilt); shell.scale.set(1, 0.94, 1).multiplyScalar(p.radius * 1.036);
+    shell.quaternion.copy(tilt); shell.scale.set(1, solid ? 0.99 : 0.94, 1).multiplyScalar(p.radius * 1.036);
     g.add(shell);
     const umbra = this.makeUmbra(p, scorch, engulf);
     g.add(umbra); g.userData.umbra = umbra;
     const shockRing = this.makeShockRing(p, engulf);
     g.add(shockRing); g.userData.shockRing = shockRing;
-    // Pure, razor-crisp concentric Saturn-like rings (ZERO blotchy `torn` black spots!) + ONE clean planet eclipse shadow + advancing burn line!
-    const inner = p.seed ? 1.24 + (p.seed % 13) * 0.032 : 1.32, outer = p.seed ? inner + 0.42 + (p.seed % 17) * 0.05 : 2.52;
+    // Pure, razor-crisp Cassini concentric rings (translucent inner C-ring -> dense B/A rings, Cassini + Encke gaps, ZERO black blotches!)
+    const inner = 1.24 + (p.seed % 11) * 0.016, outer = Math.min(2.46, inner + 0.82 + (p.seed % 13) * 0.032);
     const ringMat = new THREE.MeshBasicNodeMaterial({ transparent: true, side: THREE.DoubleSide, depthWrite: false });
     const at = positionGeometry.xy.div(p.radius), r = length(at);
-    const g1 = texture3D(noise, vec3(r.mul(3.4), k, 0.2), 0).x, g2 = texture3D(noise, vec3(r.mul(12.5), 0.6, k), 0).y, g3 = texture3D(noise, vec3(r.mul(32.0), k, 0.8), 0).z;
-    const grain = g1.mul(0.42).add(g2.mul(0.36)).add(g3.mul(0.22));
-    // Clean concentric Cassini + secondary Encke divisions — pure planetary elegance!
-    const gap1 = smoothstep(0.015, 0.055, r.sub(inner + (outer - inner) * 0.58).abs());
-    const gap2 = smoothstep(0.008, 0.028, r.sub(inner + (outer - inner) * 0.82).abs());
+    const g1 = texture3D(noise, vec3(r.mul(3.8), k, 0.2), 0).x, g2 = texture3D(noise, vec3(r.mul(14.5), 0.6, k), 0).y, g3 = texture3D(noise, vec3(r.mul(38.0), k, 0.8), 0).z;
+    const grain = g1.mul(0.40).add(g2.mul(0.36)).add(g3.mul(0.24));
+    const cRing = mix(float(0.34), float(1.0), smoothstep(inner + 0.12, inner + 0.34, r));
+    const gap1 = smoothstep(0.013, 0.048, r.sub(inner + (outer - inner) * 0.58).abs());
+    const gap2 = smoothstep(0.007, 0.022, r.sub(inner + (outer - inner) * 0.83).abs());
     const pos = vec3(at.x, 0, at.y.negate());
-    // ONE unified shadow direction (transitions smoothly from artistic crescent to true supernova bearing as the front approaches).
     const lightDir = normalize(mix(turned, starLocal, smoothstep(0.15, 0.80, scorch)));
     const along = dot(pos, lightDir), miss = length(pos.sub(lightDir.mul(along)));
-    const shade = float(1).sub(smoothstep(1.01, 0.985, miss).mul(smoothstep(0.02, -0.02, along)));
-    // Synchronized shock-plane sweeping cleanly across the ring disc: blinding white-gold right on the line, vaporized behind!
+    const shade = float(1).sub(smoothstep(1.008, 0.988, miss).mul(smoothstep(0.015, -0.015, along)));
     const ringAlong = dot(pos, starLocal);
     const ringFront = mix(float(2.6), float(-2.6), engulf);
     const ringDist = ringAlong.sub(ringFront);
-    const ringLine = ringDist.div(0.20).mul(ringDist.div(0.20)).negate().exp().mul(smoothstep(0.01, 0.14, engulf));
-    const ringBurn = vec3(4.6, 3.1, 1.6).mul(ringLine).mul(g3.mul(0.75).add(0.65));
-    const ringLeft = float(1).sub(smoothstep(-0.08, 0.40, ringDist).mul(smoothstep(0.01, 0.14, engulf)));
-    ringMat.colorNode = mix(vec3(0.30, 0.28, 0.26), vec3(0.78, 0.74, 0.68), grain).mul(shade.mul(0.62).add(0.012)).add(ringBurn);
-    ringMat.opacityNode = smoothstep(inner, inner + 0.05, r).mul(smoothstep(outer, outer - 0.16, r)).mul(smoothstep(0.22, 0.56, grain)).mul(gap1.mul(0.88).add(0.12)).mul(gap2.mul(0.65).add(0.35)).mul(ringLeft.add(ringLine.mul(0.85)).clamp(0, 1)).mul(0.82).mul(seen);
+    const ringLine = ringDist.div(0.16).mul(ringDist.div(0.16)).negate().exp().mul(smoothstep(0.01, 0.14, engulf));
+    const ringBurn = mix(vec3(3.8, 2.2, 0.95), vec3(3.2, 3.9, 4.8), ringLine).mul(ringLine).mul(g3.mul(0.75).add(0.65));
+    const ringLeft = float(1).sub(smoothstep(-0.06, 0.34, ringDist).mul(smoothstep(0.01, 0.14, engulf)));
+    ringMat.colorNode = mix(vec3(0.24, 0.23, 0.22), vec3(0.74, 0.70, 0.64), grain).mul(shade.mul(0.66).add(0.010)).add(ringBurn);
+    ringMat.opacityNode = smoothstep(inner, inner + 0.045, r).mul(smoothstep(outer, outer - 0.14, r)).mul(cRing).mul(smoothstep(0.20, 0.56, grain)).mul(gap1.mul(0.92).add(0.08)).mul(gap2.mul(0.72).add(0.28)).mul(ringLeft.add(ringLine.mul(0.85)).clamp(0, 1)).mul(0.84).mul(seen);
     g.add(ball);
     if (!p.ring) return g;
-    const ring = new THREE.Mesh(new THREE.RingGeometry(p.radius * 1.25, p.radius * 2.58, 256, 1), ringMat);
+    const ring = new THREE.Mesh(new THREE.RingGeometry(p.radius * 1.24, p.radius * 2.50, 256, 1), ringMat);
     ring.quaternion.copy(tilt).multiply(q.setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0)));
     ring.renderOrder = 2;
     g.add(ring);

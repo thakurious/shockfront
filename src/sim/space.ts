@@ -1,4 +1,4 @@
-import { Matrix4, Quaternion, Vector3 } from 'three';
+import { Euler, Matrix4, Quaternion, Vector3 } from 'three';
 import { Rng } from './rng';
 import { CLIFF_SHAPES, ROCK_SHAPES, shapeOf } from './rockShape';
 
@@ -10,17 +10,30 @@ export const STAR = new Vector3(0.16, 0.2, 1).normalize().multiplyScalar(870 * K
 export type SiteKind = 'wreck' | 'belt' | 'graveyard' | 'canyon' | 'station';
 export type HullClass = 'warship' | 'freighter' | 'tanker' | 'carrier' | 'liner' | 'hauler' | 'station';
 export const SHIP_CLASSES: HullClass[] = ['freighter', 'warship', 'tanker', 'hauler', 'liner', 'carrier'];
-export type RegionKind = 'slate' | 'dust' | 'ice' | 'yard' | 'canyon' | 'rings';
-/** A stretch of space hundreds of kilometres across with a character of its own. */
-export interface Region { id: string; kind: RegionKind; name: string; pos: Vector3 }
+export type RegionKind = 'slate' | 'dust' | 'ice' | 'yard' | 'canyon' | 'rings' | 'plasma' | 'void';
+/** Continuous procedural atmospheric & gameplay parameters rolled per region so even same-type regions look & play uniquely! */
+export interface BiomeGenome {
+  gas: [number, number, number];
+  air: [number, number, number];
+  more: number;
+  veil: number;
+  cooling: number;
+  shieldRegen: number;
+  quiet: number;
+  tag: string;
+}
+/** A stretch of space hundreds of kilometres across with a unique seeded atmosphere & physical gameplay character. */
+export interface Region { id: string; kind: RegionKind; name: string; pos: Vector3; genome: BiomeGenome }
 interface Character { names: string[]; about: string; /** Chance that a cell holds a place, and what sort. */ full: number; kinds: [SiteKind, number][]; /** How often you're found, against normal. */ quiet: number }
 export const REGIONS: Record<RegionKind, Character> = {
   slate: { names: ['Slate Reach', 'The Long Grey', 'Hollow Water', 'Quiet Mile'], about: 'Cold gas and scattered wrecks', full: 0.62, kinds: [['belt', 0.37], ['wreck', 0.29], ['graveyard', 0.22], ['station', 0.12]], quiet: 1 },
-  dust: { names: ['Amber Banks', 'Ochre Shelf', 'The Tallows', 'Burnt Orchard'], about: 'Thick dust. Hunters lose you easily in here', full: 0.5, kinds: [['belt', 0.42], ['wreck', 0.38], ['graveyard', 0.1], ['station', 0.1]], quiet: 1.7 },
-  ice: { names: ['Pale Shoal', 'Rime Fields', 'The White Tithe', 'Frostwake'], about: 'What is left of an ocean moon', full: 0.75, kinds: [['belt', 0.7], ['wreck', 0.13], ['graveyard', 0.08], ['station', 0.09]], quiet: 1 },
-  yard: { names: ['The Breakers', 'Fleet Rest', 'Iron Roost', 'Last Convoy'], about: 'A whole fleet died here. Guns everywhere, and people after them', full: 0.88, kinds: [['belt', 0.08], ['wreck', 0.36], ['graveyard', 0.44], ['station', 0.12]], quiet: 0.7 },
-  canyon: { names: ['The Clefts', 'Splinter Deep', 'Anvil Gate', 'The Narrows'], about: 'A world split along its seams', full: 0.72, kinds: [['belt', 0.3], ['wreck', 0.12], ['graveyard', 0.04], ['canyon', 0.54]], quiet: 1 },
-  rings: { names: ['Crownfall', 'The Halo Roads', 'Broken Diadem', 'Orison'], about: 'Great worlds, and the rings they tore from their moons', full: 0.55, kinds: [['belt', 0.56], ['wreck', 0.15], ['graveyard', 0.13], ['station', 0.16]], quiet: 1 },
+  dust: { names: ['Amber Banks', 'Ochre Shelf', 'The Tallows', 'Burnt Orchard'], about: 'Thick silicate dust. Hunters lose you easily in here', full: 0.52, kinds: [['belt', 0.42], ['wreck', 0.38], ['graveyard', 0.1], ['station', 0.1]], quiet: 1.75 },
+  ice: { names: ['Pale Shoal', 'Rime Fields', 'The White Tithe', 'Frostwake'], about: 'Cryo-methane drift. Weapons cool nearly twice as fast', full: 0.75, kinds: [['belt', 0.7], ['wreck', 0.13], ['graveyard', 0.08], ['station', 0.09]], quiet: 1 },
+  yard: { names: ['The Breakers', 'Fleet Rest', 'Iron Roost', 'Last Convoy'], about: 'A whole fleet died here. Heavy salvage and heavier hunters', full: 0.88, kinds: [['belt', 0.08], ['wreck', 0.36], ['graveyard', 0.44], ['station', 0.12]], quiet: 0.75 },
+  canyon: { names: ['The Clefts', 'Splinter Deep', 'Anvil Gate', 'The Narrows'], about: 'Fractured mantle cliffs that damp supernova shockwaves', full: 0.72, kinds: [['belt', 0.3], ['wreck', 0.12], ['graveyard', 0.04], ['canyon', 0.54]], quiet: 1 },
+  rings: { names: ['Crownfall', 'The Halo Roads', 'Broken Diadem', 'Orison'], about: 'Crystalline ring-plane shoals and orbital mining rigs', full: 0.56, kinds: [['belt', 0.56], ['wreck', 0.15], ['graveyard', 0.13], ['station', 0.16]], quiet: 1 },
+  plasma: { names: ['Ion Veil', 'Vesper Current', 'Cobalt Drift', 'Corona Shoal'], about: 'Ionized plasma nursery. Shields recharge 35% faster here', full: 0.60, kinds: [['wreck', 0.34], ['station', 0.24], ['belt', 0.24], ['graveyard', 0.18]], quiet: 1.15 },
+  void: { names: ['Black Meridian', 'Cold Vacuum', 'Far Silence', 'Glass Reach'], about: 'Crystal-clear void. Long sightlines and zero cover', full: 0.44, kinds: [['station', 0.32], ['wreck', 0.30], ['graveyard', 0.22], ['belt', 0.16]], quiet: 0.85 },
 };
 export interface Rock { pos: Vector3; radius: number; variant: number; quat: Quaternion }
 /** One piece of a dead ship: a long hull section lying along its own Z. `ship` is the number the whole ship was built from, `from` and `to` how much of it this is. */
@@ -48,13 +61,74 @@ export interface Site {
   visited: boolean;
   gone: boolean;
 }
-export interface Planet { pos: Vector3; radius: number; kind: 'giant' | 'moon'; seed: number; ring: boolean; gone: boolean }
+export type StarClass = 'supergiant' | 'wolfRayet' | 'hypergiant';
+export interface StarGenome {
+  cls: StarClass;
+  name: string;
+  /** Spectral tint along the ragged grazing shock membrane (linear HDR). */
+  rimTint: [number, number, number];
+  /** Deep furnace / backlit volcanic crevice tint (linear HDR). */
+  coreTint: [number, number, number];
+  /** Relative density of dark volcanic ash cathedrals (0.85..1.2). */
+  ashScale: number;
+  /** Radial distance from STAR to the outer Heliopause escape horizon (in world units). */
+  escapeDist: number;
+}
+export type PlanetArchetype = 'molten' | 'barren' | 'terrestrial' | 'gasGiant' | 'iceGiant' | 'moon';
+export interface Planet {
+  pos: Vector3;
+  radius: number;
+  kind: 'giant' | 'moon';
+  archetype: PlanetArchetype;
+  seed: number;
+  ring: boolean;
+  /** Axial tilt Euler [x, y, z] in radians — rings AND coplanar equatorial moons obey this exact plane! */
+  tilt: [number, number, number];
+  /** Orbital zone index: 1 inner scorched, 2 temperate, 3 outer gas giants, 4 ice frontier, 5 outer rim. */
+  zone: number;
+  /** Parent planet seed if this body is a moon. */
+  parentSeed?: number;
+  gone: boolean;
+}
+
+/** An active comet nucleus streaming a star-aligned ion tail and curved dust tail. */
+export interface Comet { pos: Vector3; velDir: Vector3; radius: number; tailLen: number; seed: number; gone: boolean }
+/** A rotating collapsed pulsar / magnetar relay beacon sweeping twin ionizing radiation cones. */
+export interface Beacon { pos: Vector3; axis: Vector3; phase: number; rate: number; reach: number; seed: number; gone: boolean }
 
 const CELL = 150 * KM;
-/** How the dice are loaded: worlds should be an event, not wallpaper. */
-const COMMON: RegionKind[] = ['slate', 'slate', 'dust', 'dust', 'dust', 'ice', 'ice', 'yard', 'yard', 'canyon', 'canyon', 'rings'];
-const PLANET_CELL = 2600 * KM;
+const COMMON: RegionKind[] = ['slate', 'dust', 'dust', 'ice', 'ice', 'yard', 'canyon', 'rings', 'plasma', 'plasma', 'void'];
+const OPEN_KINDS: RegionKind[] = ['slate', 'dust', 'ice', 'plasma', 'void', 'yard'];
+const BASE_GENOME: Record<RegionKind, { gas: [number, number, number]; air: [number, number, number]; more: number; veil: number; cooling: number; shieldRegen: number; tag: string }> = {
+  slate:  { gas: [0.96, 1.00, 1.06], air: [0.96, 1.00, 1.06], more: 0.00, veil: 1.05, cooling: 1.0,  shieldRegen: 1.0,  tag: '' },
+  dust:   { gas: [1.75, 1.38, 1.02], air: [1.28, 1.02, 0.78], more: 0.11, veil: 2.05, cooling: 0.92, shieldRegen: 1.0,  tag: 'DUST STEALTH' },
+  ice:    { gas: [0.80, 1.04, 1.18], air: [0.86, 1.06, 1.18], more: 0.04, veil: 1.25, cooling: 1.85, shieldRegen: 1.0,  tag: 'CRYO COOL 1.8x' },
+  yard:   { gas: [1.06, 0.98, 0.90], air: [1.08, 1.02, 0.94], more: 0.04, veil: 1.38, cooling: 1.0,  shieldRegen: 1.0,  tag: 'HIGH SALVAGE' },
+  canyon: { gas: [1.18, 1.00, 0.84], air: [1.16, 1.00, 0.86], more: 0.04, veil: 1.55, cooling: 1.0,  shieldRegen: 1.0,  tag: 'BLAST COVER' },
+  rings:  { gas: [0.98, 0.97, 1.08], air: [0.95, 0.96, 1.06], more: -0.05, veil: 0.95, cooling: 1.15, shieldRegen: 1.0, tag: 'RING SHOAL' },
+  plasma: { gas: [0.82, 1.06, 1.28], air: [0.84, 1.02, 1.24], more: 0.07, veil: 1.50, cooling: 1.0,  shieldRegen: 1.35, tag: 'ION SHIELD +35%' },
+  void:   { gas: [0.88, 0.94, 1.04], air: [0.86, 0.92, 1.02], more: -0.10, veil: 0.55, cooling: 1.1, shieldRegen: 1.0,  tag: 'CLEAR VOID' },
+};
+function rollBiomeGenome(kind: RegionKind, r: Rng): BiomeGenome {
+  const b = BASE_GENOME[kind];
+  const jitter = (v: number, s: number) => Math.max(0.55, v * r.range(1 - s, 1 + s));
+  return {
+    gas: [jitter(b.gas[0], 0.16), jitter(b.gas[1], 0.14), jitter(b.gas[2], 0.16)],
+    air: [jitter(b.air[0], 0.14), jitter(b.air[1], 0.12), jitter(b.air[2], 0.14)],
+    more: b.more + r.range(-0.04, 0.05),
+    veil: Math.max(0.4, b.veil * r.range(0.76, 1.28)),
+    cooling: b.cooling,
+    shieldRegen: b.shieldRegen,
+    quiet: REGIONS[kind].quiet * r.range(0.88, 1.12),
+    tag: b.tag,
+  };
+}
+const PLANET_CELL = 4200 * KM;
 const REGION_CELL = 900 * KM;
+const STAR_NAMES = ['Vela', 'Cygnus', 'Carina', 'Acheron', 'Kestrel', 'Ophiuchus', 'Sable', 'Boreal', 'Thule', 'Cinder'];
+const STAR_NUMS = ['Prime', 'Majoris', 'IV', 'VII', 'IX', 'Omega', 'Ultima'];
+/** Minimum Hill-sphere spacing between any two major planets so giants NEVER crowd the same vista. */
+export const hillClearance = (rA: number, rB: number) => Math.max(10 * (rA + rB), 2400 * KM);
 const SHIPS = ['Ardent Toll', 'Meridian Haul', 'Lasting Grace', 'Copper Saint', 'Long Patience', 'Harrow Queen', 'Quiet Margin', 'Bright Ledger', 'Tamsin Reach', 'Ninth Bell', 'Oslo Drift', 'Far Tithe'];
 const FIELDS = ['Kessler Shelf', 'The Teeth', 'Marrow Field', 'Slate Narrows', 'Broken Tithe', 'Ossuary', 'The Shoals', 'Anvil Drift', 'Grey Orchard', 'Cinder Reef'];
 const CLEFTS = ['The Long Cleft', 'Threadneedle', 'Hangman\'s Reach', 'Split Tooth', 'Miner\'s Folly', 'The Gullet', 'Echo Run'];
@@ -79,19 +153,226 @@ const spin = (r: Rng) => new Quaternion().setFromAxisAngle(dir(r), r.range(0, Ma
 export class Space {
   private readonly cells = new Map<string, Site | null>();
   private readonly planetCells = new Map<string, Planet[]>();
-
   private readonly regionCells = new Map<string, Region>();
+  /** The dying central star's physical genome for this run. */
+  readonly starGenome: StarGenome;
+  /** Vast radial orbital chart of planets & coplanar moons spanning ~22,000 km outward from STAR. */
+  readonly systemWorlds: Planet[];
+  /** Seeded active comets with star-aligned dual ion/dust tails across the system. */
+  readonly systemComets: Comet[];
+  /** Seeded rotating pulsar/magnetar relay beacons across Zones 2–4. */
+  readonly systemBeacons: Beacon[];
+  /** High-value Lagrange L4/L5 Trojan salvage clusters orbiting ±60° along major planets' orbits. */
+  readonly trojanSites: Site[];
 
-  constructor(readonly seed: number) {}
+  constructor(readonly seed: number) {
+    this.starGenome = this.buildStarGenome();
+    this.systemWorlds = this.buildSystemChart();
+    this.systemComets = this.buildComets();
+    this.systemBeacons = this.buildBeacons();
+    this.trojanSites = this.buildTrojans();
+  }
+
+  private buildStarGenome(): StarGenome {
+    const r = new Rng(hash(this.seed ^ 0x4b1d93, 1, 2, 3));
+    const classes: StarClass[] = ['supergiant', 'wolfRayet', 'hypergiant'];
+    const cls = classes[r.int(classes.length)];
+    const name = `${STAR_NAMES[r.int(STAR_NAMES.length)]} ${STAR_NUMS[r.int(STAR_NUMS.length)]}`;
+    const escapeDist = r.range(18500, 23500) * KM;
+    if (cls === 'wolfRayet') {
+      return { cls, name, rimTint: [0.58, 0.84, 1.12], coreTint: [1.45, 0.68, 0.24], ashScale: r.range(0.88, 1.04), escapeDist };
+    }
+    if (cls === 'hypergiant') {
+      return { cls, name, rimTint: [0.68, 0.78, 0.94], coreTint: [1.55, 0.56, 0.16], ashScale: r.range(1.06, 1.24), escapeDist };
+    }
+    return { cls, name, rimTint: [0.52, 0.72, 0.96], coreTint: [1.62, 0.64, 0.20], ashScale: r.range(0.95, 1.12), escapeDist };
+  }
+
+  /**
+   * Generates a vast, physically plausible star system radially outward from STAR:
+   * - Zone 1 (1,450–2,300 km): Inner scorched molten/barren world (NO volatile rings!).
+   * - Zone 2 (3,000–5,800 km): Temperate rocky/terrestrial worlds with coplanar moons.
+   * - Zone 3 (6,800–13,600 km): 1–2 colossal Gas Giants separated by Hill spheres (>= 3,600 km apart), Roche-limit rings, coplanar equatorial moons.
+   * - Zone 4 (14,800–21,500 km): Cold Ice Giants & outer cryo-worlds approaching the Heliopause.
+   * Every seed produces a genuinely unique opening vista while strictly honoring orbital & Hill-sphere physics.
+   */
+  private buildSystemChart(): Planet[] {
+    const r = new Rng(hash(this.seed ^ 0x51ed27, 7, 13, 29));
+    const worlds: Planet[] = [];
+    const majors: Planet[] = [];
+
+    // Orthonormal basis centered on the radial escape axis away from STAR (through player spawn at 0,0,0).
+    const away = STAR.clone().negate().normalize();
+    const refUp = Math.abs(away.y) > 0.9 ? new Vector3(1, 0, 0) : new Vector3(0, 1, 0);
+    const uAxis = new Vector3().crossVectors(refUp, away).normalize();
+    const vAxis = new Vector3().crossVectors(away, uAxis).normalize();
+
+    const addMajor = (pos: Vector3, radius: number, archetype: PlanetArchetype, ring: boolean, zone: number, moonCount: number) => {
+      // Strictly enforce Hill-sphere separation between ALL major planets across the entire system!
+      if (majors.some((o) => o.pos.distanceTo(pos) < hillClearance(o.radius, radius))) return;
+      const tilt: [number, number, number] = [r.range(0.22, 0.56), r.range(-0.35, 0.35), r.range(-0.42, 0.42)];
+      const pSeed = 1 + r.int(999999);
+      const planet: Planet = { pos, radius, kind: 'giant', archetype, seed: pSeed, ring, tilt, zone, gone: false };
+      majors.push(planet);
+      worlds.push(planet);
+
+      // Build the planet's exact equatorial plane basis from its axial tilt so moons orbit coplanar with rings!
+      const qTilt = new Quaternion().setFromEuler(new Euler(...tilt));
+      const eqX = new Vector3(1, 0, 0).applyQuaternion(qTilt);
+      const eqY = new Vector3(0, 1, 0).applyQuaternion(qTilt);
+      const eqZ = new Vector3(0, 0, 1).applyQuaternion(qTilt);
+      const localMoons: Planet[] = [];
+      let orbitMult = ring ? r.range(3.55, 4.15) : r.range(2.65, 3.25);
+
+      for (let i = 0; i < moonCount; i++) {
+        const mr = Math.min(radius * 0.28, r.range(14, 38) * KM);
+        const angle = r.range(0, Math.PI * 2);
+        const incl = r.range(-0.045, 0.045); // ±2.5° coplanar equatorial inclination!
+        const dist = radius * orbitMult;
+        const mp = pos.clone()
+          .addScaledVector(eqX, Math.cos(angle) * Math.cos(incl) * dist)
+          .addScaledVector(eqZ, Math.sin(angle) * Math.cos(incl) * dist)
+          .addScaledVector(eqY, Math.sin(incl) * dist);
+        if (localMoons.every((m) => m.pos.distanceTo(mp) > (m.radius + mr) * 2.6)) {
+          const moon: Planet = { pos: mp, radius: mr, kind: 'moon', archetype: 'moon', seed: 1 + r.int(999999), ring: false, tilt: [0, 0, 0], zone, parentSeed: pSeed, gone: false };
+          localMoons.push(moon);
+          worlds.push(moon);
+        }
+        // Orbital resonance spacing (roughly 1 : 1.55 : 2.35)
+        orbitMult *= r.range(1.42, 1.68);
+      }
+    };
+
+    const placeOnShell = (radialKm: number, spreadRad: number, radiusKm: number, archetype: PlanetArchetype, ring: boolean, zone: number, moons: number) => {
+      for (let tries = 0; tries < 14; tries++) {
+        const az = r.range(0, Math.PI * 2);
+        // Keep opening & corridor worlds framed cleanly off the escape axis (never dead-blocking spawn at 0,0,0)
+        const cone = r.range(spreadRad * 0.35, spreadRad);
+        const dirV = away.clone().multiplyScalar(Math.cos(cone))
+          .addScaledVector(uAxis, Math.cos(az) * Math.sin(cone))
+          .addScaledVector(vAxis, Math.sin(az) * Math.sin(cone))
+          .normalize();
+        const pos = STAR.clone().addScaledVector(dirV, radialKm * KM);
+        if (pos.length() < 480 * KM) continue; // never spawn on top of the player!
+        const before = majors.length;
+        addMajor(pos, radiusKm * KM, archetype, ring, zone, moons);
+        if (majors.length > before) break;
+      }
+    };
+
+    // Zone 1 — Inner Scorched Belt (visible ahead on launch, unique per seed; NEVER volatile ice rings!)
+    const z1Arch: PlanetArchetype = r.next() < 0.62 ? 'molten' : 'barren';
+    placeOnShell(r.range(1580, 2020), 0.34, r.range(85, 132), z1Arch, false, 1, r.next() < 0.65 ? 1 : 0);
+
+    // Zone 2 — Temperate / Colony Belt (2 widely spaced rocky/terrestrial worlds across 3,800–7,400 km)
+    placeOnShell(r.range(3900, 4650), 0.38, r.range(95, 148), r.next() < 0.65 ? 'terrestrial' : 'barren', false, 2, 1 + r.int(2));
+    placeOnShell(r.range(6400, 7300), 0.42, r.range(105, 155), r.next() < 0.55 ? 'terrestrial' : 'barren', false, 2, 1 + r.int(2));
+
+    // Zone 3 — Outer Gas Giant Belt (2 colossal gas giants separated by >= 4,500 km; ringed with coplanar moons!)
+    placeOnShell(r.range(9600, 10800), 0.34, r.range(180, 235), 'gasGiant', true, 3, 2 + r.int(2));
+    placeOnShell(r.range(14800, 16200), 0.36, r.range(168, 225), 'gasGiant', r.next() < 0.55, 3, 1 + r.int(3));
+
+    // Zone 4 — Ice Giant & Kuiper Frontier (cold slate-cyan giants approaching the outer Heliopause ~24,000 km)
+    placeOnShell(r.range(18800, 20400), 0.38, r.range(138, 182), 'iceGiant', r.next() < 0.45, 4, 1 + r.int(2));
+    placeOnShell(r.range(22400, 24200), 0.40, r.range(125, 172), 'iceGiant', false, 4, 1 + r.int(2));
+
+    return worlds;
+  }
+
+  /** Seeded active comets streaming dual ion & dust tails across Zones 1–4. */
+  private buildComets(): Comet[] {
+    const r = new Rng(hash(this.seed ^ 0x3c81e5, 4, 8, 15));
+    const away = STAR.clone().negate().normalize();
+    const refUp = Math.abs(away.y) > 0.9 ? new Vector3(1, 0, 0) : new Vector3(0, 1, 0);
+    const uAxis = new Vector3().crossVectors(refUp, away).normalize();
+    const vAxis = new Vector3().crossVectors(away, uAxis).normalize();
+    const out: Comet[] = [];
+    const shells = [1320, 3200, 7800, 13200, 18500];
+    for (let i = 0; i < shells.length; i++) {
+      const az = r.range(0, Math.PI * 2), cone = r.range(0.14, 0.34);
+      const dirV = away.clone().multiplyScalar(Math.cos(cone)).addScaledVector(uAxis, Math.cos(az) * Math.sin(cone)).addScaledVector(vAxis, Math.sin(az) * Math.sin(cone)).normalize();
+      const pos = STAR.clone().addScaledVector(dirV, (shells[i] + r.range(-260, 260)) * KM);
+      if (this.systemWorlds.some((w) => w.pos.distanceTo(pos) < w.radius * 4.5)) continue;
+      const tangent = new Vector3().crossVectors(dirV, dir(r)).normalize();
+      out.push({ pos, velDir: tangent, radius: r.range(2.2, 4.8) * KM, tailLen: r.range(75, 165) * KM, seed: 1 + r.int(99999), gone: false });
+    }
+    return out;
+  }
+
+  /** Rare rotating collapsed pulsar / magnetar relay beacons sweeping twin radiation cones. */
+  private buildBeacons(): Beacon[] {
+    const r = new Rng(hash(this.seed ^ 0x91d4a7, 5, 11, 23));
+    const away = STAR.clone().negate().normalize();
+    const refUp = Math.abs(away.y) > 0.9 ? new Vector3(1, 0, 0) : new Vector3(0, 1, 0);
+    const uAxis = new Vector3().crossVectors(refUp, away).normalize();
+    const vAxis = new Vector3().crossVectors(away, uAxis).normalize();
+    const out: Beacon[] = [];
+    for (const km of [2400, 6200, 12400]) {
+      const az = r.range(0, Math.PI * 2), cone = r.range(0.08, 0.24);
+      const dirV = away.clone().multiplyScalar(Math.cos(cone)).addScaledVector(uAxis, Math.cos(az) * Math.sin(cone)).addScaledVector(vAxis, Math.sin(az) * Math.sin(cone)).normalize();
+      const pos = STAR.clone().addScaledVector(dirV, (km + r.range(-200, 200)) * KM);
+      if (this.systemWorlds.some((w) => w.pos.distanceTo(pos) < w.radius * 4)) continue;
+      out.push({ pos, axis: dir(r), phase: r.range(0, Math.PI * 2), rate: r.range(0.55, 1.15), reach: 1450, seed: 1 + r.int(99999), gone: false });
+    }
+    return out;
+  }
+
+  /** High-value Lagrange L4/L5 Trojan salvage clusters orbiting ±60° along Zone 2–3 planets' orbits! */
+  private buildTrojans(): Site[] {
+    const r = new Rng(hash(this.seed ^ 0x72b6f1, 9, 17, 31));
+    const out: Site[] = [];
+    const majors = this.systemWorlds.filter((w) => w.kind === 'giant' && (w.zone === 2 || w.zone === 3)).slice(0, 3);
+    majors.forEach((m, idx) => {
+      const rel = m.pos.clone().sub(STAR);
+      const rad = rel.length();
+      const up = new Vector3(0, 1, 0);
+      const sign = r.next() < 0.5 ? 1 : -1;
+      const rot = new Quaternion().setFromAxisAngle(up, sign * (Math.PI / 3));
+      const lPos = STAR.clone().add(rel.applyQuaternion(rot).setLength(rad));
+      const label = sign > 0 ? 'L4' : 'L5';
+      const region = this.regionsNear(lPos, 1)[0].kind;
+      const s: Site = {
+        id: `trojan-${idx}`, kind: idx % 2 === 0 ? 'graveyard' : 'belt',
+        name: `${label} Trojan ${FIELDS[r.int(FIELDS.length)]}`,
+        pos: lPos, radius: 0, rocks: [], hulks: [], scrap: [], guns: [], rigs: [], path: [],
+        region, guard: r.range(3.2, 5.4), visited: false, gone: false,
+      };
+      if (s.kind === 'graveyard') this.graveyard(s, r); else this.belt(s, r);
+      this.scraps(s, r);
+      out.push(s);
+    });
+    return out;
+  }
+
+  cometsNear(at: Vector3, range = 2400 * KM): Comet[] {
+    return this.systemComets.filter((c) => !c.gone && c.pos.distanceTo(at) < range + c.tailLen);
+  }
+
+  beaconsNear(at: Vector3, range = 600 * KM): Beacon[] {
+    return this.systemBeacons.filter((b) => !b.gone && b.pos.distanceTo(at) < range);
+  }
 
   private regionCell(x: number, y: number, z: number): Region {
     const id = `${x},${y},${z}`;
     let g = this.regionCells.get(id);
     if (g) return g;
-    const r = new Rng(hash(this.seed ^ 0x7a3c19, x, y, z)), home = !x && !y && !z, kinds = COMMON;
-    // You always start in slate, with the tall dust ahead: the first new place is never far off.
-    const kind = home ? 'slate' : x === 0 && y === 0 && z === -1 ? 'dust' : kinds[r.int(kinds.length)], { names } = REGIONS[kind], j = () => (home ? 0 : r.range(-0.24, 0.24));
-    g = { id, kind, name: names[r.int(names.length)], pos: new Vector3((x + j()) * REGION_CELL, (y + j()) * REGION_CELL, (z + j()) * REGION_CELL) };
+    const r = new Rng(hash(this.seed ^ 0x7a3c19, x, y, z)), home = !x && !y && !z;
+    let kind: RegionKind;
+    if (home) {
+      kind = OPEN_KINDS[r.int(OPEN_KINDS.length)];
+    } else if (x === 0 && y === 0 && z === -1) {
+      const startKind = this.regionCell(0, 0, 0).kind;
+      const alt = COMMON.filter((k) => k !== startKind);
+      kind = alt[r.int(alt.length)];
+    } else {
+      kind = COMMON[r.int(COMMON.length)];
+    }
+    const { names } = REGIONS[kind], j = () => (home ? 0 : r.range(-0.24, 0.24));
+    g = {
+      id, kind, name: names[r.int(names.length)],
+      pos: new Vector3((x + j()) * REGION_CELL, (y + j()) * REGION_CELL, (z + j()) * REGION_CELL),
+      genome: rollBiomeGenome(kind, r),
+    };
     this.regionCells.set(id, g);
     return g;
   }
@@ -109,6 +390,7 @@ export class Space {
       const s = this.cell(x, y, z);
       if (s && s.pos.distanceTo(at) < range + s.radius) out.push(s);
     }
+    for (const t of this.trojanSites) if (t.pos.distanceTo(at) < range + t.radius) out.push(t);
     return out;
   }
 
@@ -121,14 +403,19 @@ export class Space {
 
   private build(id: string, x: number, y: number, z: number): Site | null {
     const r = new Rng(hash(this.seed, x, y, z));
-    // The first two places are always dead ahead of where you start, so a run never opens on nothing.
     const first = x === 0 && y === 0 && z === -1, second = x === 0 && y === 0 && z === -2;
     const here = new Vector3((x + 0.5) * CELL, (y + 0.5) * CELL, (z + 0.5) * CELL), region = this.regionsNear(here, 1)[0].kind, like = REGIONS[region];
     if (!first && !second && r.next() > like.full) return null;
     const pos = new Vector3((x + r.range(0.2, 0.8)) * CELL, (y + r.range(0.2, 0.8)) * CELL, (z + r.range(0.2, 0.8)) * CELL);
-    if (first) pos.set(9, 2.5, -26).multiplyScalar(KM);
+    if (first) pos.set(r.range(-16, 16), r.range(-7, 7), r.range(-36, -24)).multiplyScalar(KM);
     let roll = r.next();
-    const kind: SiteKind = first ? 'wreck' : second ? 'belt' : (like.kinds.find(([, k]) => (roll -= k) < 0) ?? like.kinds[0])[0];
+    const firstPool: SiteKind[] = ['wreck', 'station', 'graveyard', 'belt'];
+    const secondPool: SiteKind[] = ['belt', 'canyon', 'wreck', 'station'];
+    const kind: SiteKind = first
+      ? firstPool[r.int(firstPool.length)]
+      : second
+      ? secondPool[r.int(secondPool.length)]
+      : (like.kinds.find(([, k]) => (roll -= k) < 0) ?? like.kinds[0])[0];
     const names = { belt: FIELDS, wreck: SHIPS, graveyard: YARDS, canyon: CLEFTS, station: PORTS }[kind];
     const s: Site = { id, kind, name: names[r.int(names.length)], pos, radius: 0, rocks: [], hulks: [], scrap: [], guns: [], rigs: [], path: [], region, guard: r.range(1.5, 4.5), visited: false, gone: false };
     if (kind === 'belt') this.belt(s, r); else if (kind === 'canyon') this.canyon(s, r); else if (kind === 'wreck') this.wreck(s, r); else if (kind === 'station') this.station(s, r); else this.graveyard(s, r);
@@ -249,50 +536,41 @@ export class Space {
     for (let i = 0; i < n; i++) s.guns.push(dir(r).multiplyScalar(spread * r.range(0.4, 1)));
   }
 
-  /** Worlds. Rare and enormous: always something for the eye to measure everything else against. */
+  /** Worlds: physically spaced orbital chart + sparse distant rim dwarfs, strictly obeying Hill-sphere separation. */
   planetsNear(at: Vector3): Planet[] {
-    const out: Planet[] = [], c = [at.x, at.y, at.z].map((v) => Math.floor(v / PLANET_CELL));
+    const out: Planet[] = [];
+    const seenRange = 3600 * KM;
+    // 1. Primary radial Star-System Chart worlds (deterministic from any arrival direction!)
+    for (const p of this.systemWorlds) {
+      if (p.pos.distanceTo(at) < seenRange + p.radius * 4) out.push(p);
+    }
+    // 2. Sparse deep-rim / off-axis worlds if the pilot flies far away from the main ecliptic corridor
+    const c = [at.x, at.y, at.z].map((v) => Math.floor(v / PLANET_CELL));
     for (let x = c[0] - 1; x <= c[0] + 1; x++) for (let y = c[1] - 1; y <= c[1] + 1; y++) for (let z = c[2] - 1; z <= c[2] + 1; z++) {
       const key = `${x},${y},${z}`;
       let ps = this.planetCells.get(key);
       if (!ps) {
-        const r = new Rng(hash(this.seed ^ 0x51ed27, x, y, z));
+        const r = new Rng(hash(this.seed ^ 0x6a9f31, x, y, z));
         ps = [];
-        // One system always lies ahead of the start, off to the side, where you see it from the first second.
-        const home = x === 0 && y === 0 && z === -1;
-        const clearOf = (pos: Vector3, pad: number) => ps!.every((o) => o.pos.distanceTo(pos) > o.radius * (o.ring ? 2.7 : 1.5) + pad);
-        const world = (pos: Vector3, radius: number, ring: boolean, moons: number) => {
-          // Never spawn overlapping giants or intersecting ring systems!
-          if (!home && !clearOf(pos, radius * (ring ? 2.7 : 1.5))) return;
-          ps!.push({ pos, radius, kind: 'giant', seed: home ? 0 : 1 + r.int(9999), ring, gone: false });
-          for (let i = 0; i < moons; i++) {
-            const mr = (home ? 24 : r.range(14, 44)) * KM;
-            for (let tries = 0; tries < 8; tries++) {
-              // Keep moons cleanly outside any ring disc (ring outer edge is ~2.58*R) and clear of sibling moons.
-              const distMult = ring ? r.range(3.2, 4.6) : r.range(2.3, 4.0);
-              const mp = home ? new Vector3(210, 62, -520).multiplyScalar(KM) : dir(r).multiplyScalar(radius * distMult).add(pos);
-              if (home || clearOf(mp, mr * 2.2)) {
-                ps!.push({ pos: mp, radius: mr, kind: 'moon', seed: r.int(1000), ring: false, gone: false });
-                break;
-              }
+        // Rare rogue/rim dwarf world well outside the inner scorched belt
+        if (r.next() < 0.22) {
+          const pos = new Vector3((x + r.range(0.25, 0.75)) * PLANET_CELL, (y + r.range(0.25, 0.75)) * PLANET_CELL, (z + r.range(0.25, 0.75)) * PLANET_CELL);
+          const distStar = pos.distanceTo(STAR);
+          if (distStar > 2600 * KM) {
+            const radius = r.range(85, 165) * KM;
+            const arch: PlanetArchetype = distStar > 13000 * KM ? 'iceGiant' : distStar > 6500 * KM ? 'gasGiant' : 'barren';
+            const ring = arch === 'gasGiant' && r.next() < 0.45;
+            const tilt: [number, number, number] = [r.range(0.2, 0.55), r.range(-0.3, 0.3), r.range(-0.4, 0.4)];
+            const pSeed = 1 + r.int(999999);
+            if (this.systemWorlds.every((o) => o.kind !== 'giant' || o.pos.distanceTo(pos) >= hillClearance(o.radius, radius))) {
+              ps.push({ pos, radius, kind: 'giant', archetype: arch, seed: pSeed, ring, tilt, zone: 5, gone: false });
             }
           }
-        };
-        if (home) world(new Vector3(-330, 150, -900).multiplyScalar(KM), 205 * KM, true, 1);
-        else {
-          // Every ring region has its great world just off the middle. Anywhere else one is a rare thing.
-          const size = PLANET_CELL / REGION_CELL, in_ = (v: number, k: number) => Math.floor(v / PLANET_CELL) === k;
-          for (let i = Math.floor(x * size); i <= (x + 1) * size; i++) for (let j = Math.floor(y * size); j <= (y + 1) * size; j++) for (let k = Math.floor(z * size); k <= (z + 1) * size; k++) {
-            const g = this.regionCell(i, j, k);
-            if (g.kind === 'rings' && in_(g.pos.x, x) && in_(g.pos.y, y) && in_(g.pos.z, z)) world(dir(r).multiplyScalar(430 * KM).add(g.pos), r.range(150, 260) * KM, true, 1 + r.int(3));
-          }
-          if (r.next() < 0.16) world(new Vector3((x + r.range(0.2, 0.8)) * PLANET_CELL, (y + r.range(0.2, 0.8)) * PLANET_CELL, (z + r.range(0.2, 0.8)) * PLANET_CELL), r.range(90, 220) * KM, r.next() < 0.3, r.int(3));
         }
         this.planetCells.set(key, ps);
       }
-      // Also guard across adjacent cell boundaries so neighboring giant/moon systems never intersect.
       for (const p of ps) {
-        if (p.seed === 0 || out.every((o) => o.pos.distanceTo(p.pos) > o.radius * (o.ring ? 2.65 : 1.35) + p.radius * (p.ring ? 2.65 : 1.35))) out.push(p);
+        if (p.pos.distanceTo(at) < seenRange + p.radius * 4 && out.every((o) => o.kind !== 'giant' || o.pos.distanceTo(p.pos) >= hillClearance(o.radius, p.radius))) out.push(p);
       }
     }
     return out;
