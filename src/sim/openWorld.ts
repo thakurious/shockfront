@@ -5,21 +5,27 @@ import { HELM, Helm } from './helm';
 import { shapeOf } from './rockShape';
 import { Rng } from './rng';
 import type { SectorDef, SectorKind } from './sectors';
-import { ballsOf, distToHulk, KM, REGIONS, rigAt, Space, STAR, zoneOf, type Beacon, type Comet, type Region, type Planet, type RegionKind, type Rock, type Site } from './space';
+import { ballsOf, distToHulk, KM, MM, REGIONS, rigAt, RING_THICK, Space, STAR, zoneOf, type Beacon, type Comet, type Pocket, type Region, type Planet, type RegionKind, type Rock, type Site } from './space';
 import type { Asteroid, Enemy, EnemyType, HurtCause, Input, Slot, WeaponKind } from './types';
 import { T } from '../tuning';
 import { approach, World } from './world';
 
 /** Numbers for open space, kept apart from the corridor game's. */
 export const O = {
-  travel: { speed: 2200, spool: 1.3, spoolFight: 2.6, /** With a great ship close enough to foul the drive. */ spoolJammed: 6.5, jamRange: 1500, grip: 1.5, brake: 0.42, dropAt: 420, exitSpeed: 120, ambushAfter: 14 },
+  /**
+   * One drive, as fast as what's round it allows: a few km/s in among wreckage, 50,000 km/s in the open. `speed` is that ceiling;
+   * `wind` where it starts from and `windRate` how fast it builds (doubling every second and a quarter). Near a world it gives
+   * you `well` seconds to the ground, always; in a pocket of debris never more than `fouled`.
+   */
+  travel: { speed: (50000 * 1000) / 3, wind: 2200, windRate: 0.55, well: 7, fouled: 60000, ringFloor: 8000, spool: 1.3, spoolFight: 2.6, /** With a great ship close enough to foul the drive. */ spoolJammed: 6.5, jamRange: 1500, grip: 1.5, brake: 0.42, dropAt: 420, exitSpeed: 120, ambushAfter: 14 },
   /**
    * The front never stops and never gives up: the further ahead you get, the faster it closes, so running buys
-   * minutes, not safety. Close in it's slower than you are, which is what makes staying a choice.
+   * minutes, not safety. Close in it's slower than you are, which is what makes staying a choice. Past `near` it comes
+   * on at `far` of the gap a second: tens of thousands of km/s across the open system, as the real thing does.
    */
-  front: { radius: 640 * KM, gap: 230 * KM, speed: 38, chase: 0.0125, perMinute: 0.02, burnRange: 170, riskFar: 6000, riskMid: 2400, riskNear: 800, heatFrom: 130 * KM, heatFull: 330 },
-  wave: { speed: 3400, first: 24, every: 46, spread: 16, push: 34 },
-  fight: { hunt: 48, huntSpread: 25, budget: 1.3, perMinute: 0.34, maxAlive: 14, leash: 2600 },
+  front: { radius: 960 * MM, gap: 340 * MM, speed: 38, chase: 0.0125, near: 250 * KM, far: 0.06, perMinute: 0.02, burnRange: 170, riskFar: 6000, riskMid: 2400, riskNear: 800, heatFrom: 130 * KM, heatFull: 330 },
+  wave: { speed: 3400, /** From far off a wave closes this share of what's left each second, so it always arrives. */ close: 0.12, first: 24, every: 46, spread: 16, push: 34 },
+  fight: { hunt: 34, huntSpread: 14, budget: 2.1, perMinute: 0.34, maxAlive: 14, leash: 2600 },
   /** Named ships: when the first one finds you, how often after that, and how far you must run to lose one. */
   capital: { first: 9.5 * 60, every: 460, spread: 60, stand: [820, 1000], leash: 6500, mend: 1 },
   see: 330 * KM,
@@ -39,7 +45,7 @@ const sa = new Vector3(), sb = new Vector3(), sc = new Vector3();
 const PLACE: SectorDef = { name: 'Open space', gain: '', risk: '', rocks: 0, wrecks: 0, guns: 0, ships: 1, hulks: 0.4, front: 1, score: 1, drive: 0, hull: 0 };
 /** A run put away for later. Space itself needs only its seed; this is everything that has happened in it since. */
 export interface SavedRun {
-  v: 1; seed: number; rng: number; time: number; score: number; kills: number; rips: number; group: number; met: number;
+  v: 2; seed: number; rng: number; time: number; score: number; kills: number; rips: number; group: number; met: number;
   at: number[]; vel: number[]; quat: number[]; throttle: number; shield: number; hull: number; slots: (Slot | null)[];
   radius: number; waves: number[]; nextWave: number; hunt: number; nextCapital: number;
   /** How much of a fight was going on. It finds you again. */
@@ -60,6 +66,9 @@ export class OpenWorld extends World {
   radius = O.front.radius;
   sites: Site[] = [];
   planets: Planet[] = [];
+  /** Everywhere within a long burn that something was left. `pocket` is the one you're in. */
+  pockets: Pocket[] = [];
+  pocket: Pocket | null = null;
   comets: Comet[] = [];
   beacons: Beacon[] = [];
   strays: Rock[] = [];
@@ -81,6 +90,8 @@ export class OpenWorld extends World {
   private seen = '';
   travel: 'off' | 'spool' | 'on' = 'off';
   travelTime = 0;
+  /** How fast the drive has wound itself up to. */
+  private wound = 0;
   /** Distance of each pressure wave from the star. */
   waves: number[] = [];
   private nextWave = O.wave.first;
@@ -125,7 +136,7 @@ export class OpenWorld extends World {
   save(): SavedRun {
     const p = this.player, live = this.enemies.filter((e) => !e.dead), great = live.some((e) => e.capital);
     return {
-      v: 1, seed: this.seed, rng: this.rng.state, time: this.time, score: this.score, kills: this.kills, rips: this.rips, group: this.group, met: this.met,
+      v: 2, seed: this.seed, rng: this.rng.state, time: this.time, score: this.score, kills: this.kills, rips: this.rips, group: this.group, met: this.met,
       at: this.abs(p.pos, a).toArray(), vel: p.vel.toArray(), quat: this.helm.quat.toArray(), throttle: this.helm.throttle, shield: p.shield, hull: p.hull, slots: p.slots.map((s) => s && { ...s }),
       radius: this.radius, waves: [...this.waves], nextWave: this.nextWave, hunt: this.hunt, nextCapital: great ? this.time + 25 : this.nextCapital,
       owed: live.reduce((n, e) => n + (e.capital ? 0 : KIND[e.type].cost), 0) || this.owed,
@@ -172,7 +183,18 @@ export class OpenWorld extends World {
   override gapTo(p: Vector3) { return this.star ? Math.hypot(p.x + this.origin.x - this.star.x, p.y + this.origin.y - this.star.y, p.z + this.origin.z - this.star.z) - this.radius : 1e9; }
   gapAt(p: Vector3) { return p.distanceTo(this.star) - this.radius; }
   /** Real physical Time-To-Impact (seconds) before the expanding shockfront swallows a site. */
-  siteTTI(s: Site): number { return Math.max(0, this.gapAt(s.pos) / Math.max(1, this.frontSpeed)); }
+  siteTTI(s: Site): number { return this.frontEta(this.gapAt(s.pos)); }
+  /**
+   * How long until the front has come on this much further, if you stay where you are. From far off it closes by a share
+   * of the distance each second, so dividing distance by speed says seventeen seconds for ever; this follows the curve.
+   */
+  frontEta(advance: number): number {
+    if (advance <= 0) return 0;
+    const f = O.front, m = 1 + f.perMinute * (this.time / 60), g = Math.max(0, this.gap), k = f.far * m;
+    const close = (f.speed + f.chase * Math.min(g, f.near)) * m, long = Math.max(0, g - f.near), span = long + close / k;
+    if (advance < long) return -Math.log(1 - advance / span) / k;
+    return (long > 0 ? -Math.log(1 - long / span) / k : 0) + (advance - long) / Math.max(1, close);
+  }
   /** Sites with <= 90s remaining enter CRITICAL SALVAGE state: overclocked weapons + bonus repair & score! */
   isCritical(s: Site): boolean { const t = this.siteTTI(s); return !s.gone && t > 0 && t <= 90; }
   /** Fraction of the vast star system crossed toward the outer Heliopause Escape Gate (0..1). */
@@ -182,7 +204,7 @@ export class OpenWorld extends World {
     return Math.max(0, Math.min(1, (curDist - startDist) / Math.max(1, this.space.starGenome.escapeDist - startDist)));
   }
   override get burnRange() { return O.front.burnRange; }
-  override get frontSpeed() { const f = O.front; return (f.speed + f.chase * Math.max(0, this.gap)) * (1 + f.perMinute * (this.time / 60)); }
+  override get frontSpeed() { const f = O.front, g = Math.max(0, this.gap); return (f.speed + f.chase * Math.min(g, f.near) + f.far * Math.max(0, g - f.near)) * (1 + f.perMinute * (this.time / 60)); }
   /** True when a planet stands between you and the dying star, shielding you in its leeward shadow cone. */
   get sheltered(): boolean {
     const p = this.abs(this.player.pos, sa), toStar = sb.subVectors(this.star, p), dStar = toStar.length();
@@ -209,6 +231,7 @@ export class OpenWorld extends World {
   met = 0;
 
   override step(input: Input, dt: number) {
+    this.space.advance(this.time, this.planets);
     this.updateTravel(input, dt);
     this.wasTravel = !!input.travel;
     const busy = this.travel === 'on';
@@ -320,6 +343,7 @@ export class OpenWorld extends World {
     if (this.travel === 'on' && state === 'off') this.player.vel.setLength(Math.min(this.player.vel.length(), O.travel.exitSpeed));
     this.travel = state;
     this.travelTime = 0;
+    this.wound = 0;
     this.emit({ t: 'travel', state, why });
   }
 
@@ -328,29 +352,31 @@ export class OpenWorld extends World {
     p.grace = Math.max(0, p.grace - dt);
     p.dashCd = Math.max(0, p.dashCd - dt);
     if (this.travel === 'on') this.cross(dt); else this.thrust(input, dt);
-    // Gravitational Slingshot Corridor: skimming close past a planet or moon tangentially grants a +35% speed boost!
+    // Swinging close round a world with the drive lit, it throws you on: up to a third faster while you skim it.
     this.slingshot = Math.max(0, this.slingshot - dt * 2.5);
-    if (!p.dead && p.vel.lengthSq() > 400) {
-      const absP = this.abs(p.pos, sa);
+    if (!p.dead && this.travel === 'on') {
+      const absP = this.abs(p.pos, sa), speed = p.vel.length() || 1;
       for (const w of this.planets) {
         if (w.gone) continue;
-        const toBody = sb.subVectors(w.pos, absP);
-        const dist = toBody.length();
-        if (dist < w.radius * 1.08 || dist > w.radius * 2.45) continue;
-        toBody.divideScalar(dist);
-        const speed = p.vel.length();
-        const dirV = sc.copy(p.vel).divideScalar(speed);
-        const tang = 1 - Math.abs(dirV.dot(toBody));
-        if (tang > 0.55) {
-          const proximity = 1 - (dist - w.radius * 1.08) / (w.radius * 1.37);
-          const power = Math.min(1, proximity * tang * 1.35);
-          this.slingshot = Math.max(this.slingshot, power);
-          const cap = this.travel === 'on' ? O.travel.speed * 1.36 : HELM.speed.full * 1.38;
-          if (speed < cap) p.vel.addScaledVector(dirV, (this.travel === 'on' ? 460 : 58) * power * dt);
-        }
+        const dist = sb.subVectors(w.pos, absP).length();
+        if (dist < w.radius * 1.03 || dist > w.radius * 2.45) continue;
+        const tang = 1 - Math.abs(p.vel.dot(sb) / (dist * speed));
+        if (tang > 0.55) this.slingshot = Math.max(this.slingshot, Math.min(1, (1 - (dist - w.radius * 1.03) / (w.radius * 1.42)) * tang * 1.35));
       }
     }
     p.pos.addScaledVector(p.vel, dt);
+    // Nobody flies into a world: the air, or the gas, is as hard as rock at these speeds.
+    if (!p.dead) {
+      const absP = this.abs(p.pos, sa);
+      for (const w of this.planets) {
+        const floor = floorOf(w), dist = sb.subVectors(absP, w.pos).length();
+        if (w.gone || dist >= floor) continue;
+        sb.divideScalar(dist || 1);
+        p.pos.addScaledVector(sb, floor - dist);
+        const into = -p.vel.dot(sb);
+        if (into > 0) { p.vel.addScaledVector(sb, into * 1.3); if (into > 30) this.hurtPlayer(into * 0.3, sc.copy(p.pos).addScaledVector(sb, -10), 'rock'); }
+      }
+    }
     const hits = this.events.length;
     this.bumpRocks();
     this.bumpHulls();
@@ -419,28 +445,47 @@ export class OpenWorld extends World {
     h.shove.set(sx / grip, sy / grip, push < 0 ? -push / H.push.retro : 0);
   }
 
-  /** The travel burn: one enormous push along the nose. */
+  /** The drive: one enormous push along the nose, as hard as the space ahead allows. */
   private cross(dt: number) {
-    const p = this.player, t = O.travel, room = this.room();
+    const p = this.player, t = O.travel, room = this.room(true);
     p.drifting = false; p.driftCharge = 0;
     this.helm.shove.set(0, 0, 0);
     // Slow down in proportion to what's ahead, so you always arrive instead of crashing.
-    const top = Math.min(t.speed, Math.max(90, room * t.brake)) * Math.min(1, 0.12 + this.travelTime * 0.45);
+    const want = Math.min(t.speed, Math.max(90, room * t.brake)) * Math.min(1, 0.12 + this.travelTime * 0.45) * (1 + 0.35 * this.slingshot);
+    const top = (this.wound = Math.min(want, Math.max(this.wound, t.wind) * Math.exp(dt * t.windRate)));
     p.vel.lerp(a.copy(this.fwd).multiplyScalar(top), approach(p.vel.length() > top ? 4 : t.grip, dt));
-    if (room < t.dropAt && this.travelTime > 0.6) this.setTravel('off', 'near');
+    // Braking is for what's ahead. Dropping out is for what's near: come within reach of a place, from any side, and you've arrived.
+    if ((room < t.dropAt || this.room() < t.dropAt) && this.travelTime > 0.6) this.setTravel('off', 'near');
   }
 
-  /** Distance to the nearest thing worth not hitting. */
-  room(): number {
-    const p = this.abs(this.player.pos, c);
-    let d = 1e9;
+  /**
+   * How much room there is: the distance to the nearest thing worth not hitting, in the measure the drive brakes by.
+   * Wreckage counts at its real distance. A world counts for less, a pocket of debris never more than a little, so you come down
+   * on a world over `well` seconds whatever its size and can't go through a pocket faster than you could see what's in it.
+   */
+  room(ahead = false): number {
+    const p = this.abs(this.player.pos, c), t = O.travel, ease = 1 / (t.well * t.brake), fwd = this.fwd;
+    // With the drive lit, what matters is what you are flying at. A rock abeam is four times as far away as it looks, one astern further still:
+    // so passing a field doesn't make the drive stammer, and pointing at it still stops you.
+    const aside = (x: number, y: number, z: number, d: number) => { if (!ahead || d <= 0) return d; const k = 1 - (x * fwd.x + y * fwd.y + z * fwd.z) / (Math.hypot(x, y, z) || 1); return d * Math.min(9, 1 + 3 * k * k); };
+    let d = 1e12;
     for (const s of this.sites) {
       if (s.gone || p.distanceTo(s.pos) - s.radius > d) continue;
       b.subVectors(p, s.pos);
-      for (const r of s.rocks) if (r.radius > 14) d = Math.min(d, r.pos.distanceTo(b) - r.radius);
+      for (const r of s.rocks) if (r.radius > 14) d = Math.min(d, aside(r.pos.x - b.x, r.pos.y - b.y, r.pos.z - b.z, r.pos.distanceTo(b) - r.radius));
       for (const h of s.hulks) d = Math.min(d, distToHulk(b, h));
     }
-    for (const w of this.planets) d = Math.min(d, (w.pos.distanceTo(p) - w.radius * 1.03) * 0.5);
+    for (const w of this.planets) {
+      if (w.gone) continue;
+      const far = w.pos.distanceTo(p);
+      d = Math.min(d, (far - floorOf(w)) * ease);
+      if (!w.ring || far > w.radius * w.ringOut * 2) continue;
+      // The rings: a sheet you can skim as low as you dare, and only crawl through.
+      b.subVectors(p, w.pos);
+      const h = b.dot(w.axis), flat = Math.sqrt(Math.max(0, b.lengthSq() - h * h));
+      d = Math.min(d, Math.max(t.ringFloor, Math.hypot(Math.max(0, Math.abs(h) - RING_THICK / 2), Math.max(0, w.ringIn * w.radius - flat, flat - w.ringOut * w.radius)) * ease));
+    }
+    for (const k of this.pockets) d = Math.min(d, t.fouled + Math.max(0, k.pos.distanceTo(p) - k.radius) * ease);
     return Math.max(0, d);
   }
 
@@ -464,12 +509,16 @@ export class OpenWorld extends World {
     const at = this.abs(this.player.pos, new Vector3());
     this.sites = this.space.sitesNear(at, O.see);
     this.planets = this.space.planetsNear(at);
+    this.space.advance(this.time, this.planets);
+    this.pockets = this.space.pocketsNear(at, 6000 * MM);
+    this.pocket = this.pockets.find((k) => k.pos.distanceTo(at) < k.radius) ?? null;
     this.comets = this.space.cometsNear(at);
     this.beacons = this.space.beaconsNear(at);
     this.regions = this.space.regionsNear(at);
     const [land] = this.regions;
     if (land.id !== this.seen) { if (this.seen) this.emit({ t: 'region', name: land.name, kind: land.kind }); this.seen = land.id; }
     for (const s of this.sites) {
+      if (!s.visited && this.found.has(s.id)) s.visited = true;
       if (!s.gone && this.gapAt(s.pos) < 0) { s.gone = true; if (live && this.found.has(s.id)) this.emit({ t: 'taken', name: s.name, world: false, pos: s.pos.clone(), radius: s.radius }); }
     }
     for (const w of this.planets) {
@@ -480,7 +529,7 @@ export class OpenWorld extends World {
           this.emit({ t: 'taken', name: w.kind === 'giant' ? 'A world' : 'A moon', world: true, pos: w.pos.clone(), radius: w.radius });
           // Worlds actively struck nearby throw off a secondary shock wave you physically feel.
           const dist = w.pos.distanceTo(at);
-          if (gap > -w.radius * 1.5 && dist < 90 * KM && this.waves.length < 4) this.waves.push(this.radius);
+          if (gap > -w.radius * 1.5 && dist < w.radius * 8 && this.waves.length < 4) this.waves.push(this.radius);
         }
       }
     }
@@ -517,7 +566,7 @@ export class OpenWorld extends World {
       for (const o of s.scrap) if (o.size > 4) { a.copy(s.pos).add(o.pos).sub(this.origin); if (a.distanceTo(this.player.pos) < 700) solids.push({ pos: a.clone(), radius: o.size * 0.7, variant: -1, quat: o.quat, rock: null }); }
     }
     // Loose rocks are only there at fighting speed; at travel speed they'd be a wall of noise.
-    this.strays = this.travel === 'on' ? [] : this.space.strays(at, 1300).filter((r) => !this.sites.some((s) => s.pos.distanceTo(r.pos) < s.radius) && this.gapAt(r.pos) > 0);
+    this.strays = this.travel === 'on' ? [] : [...this.space.strays(at, 1300), ...this.space.ringRocks(at, 1300, this.planets)].filter((r) => !this.sites.some((s) => s.pos.distanceTo(r.pos) < s.radius) && this.gapAt(r.pos) > 0);
     for (const r of this.strays) add(r, null);
     this.asteroids = solids;
   }
@@ -673,7 +722,7 @@ export class OpenWorld extends World {
       this.emit({ t: 'wave', hit: false, power: this.heat });
     }
     this.waves = this.waves.map((r) => {
-      const next = r + (this.frontSpeed + w.speed) * dt;
+      const next = r + (this.frontSpeed + w.speed + w.close * Math.max(0, at - r)) * dt;
       if (r < at && next >= at && !this.player.dead) {
         const rawPower = 0.35 + 0.65 * this.heat;
         const cover = this.sheltered ? 0.25 : this.place?.kind === 'canyon' ? 0.45 : 1;
@@ -712,13 +761,15 @@ export class OpenWorld extends World {
     for (const o of this.bodies) if (o.pos.distanceTo(this.player.pos) > 6000 && !o.held) o.dead = true;
     if (this.travel === 'on') {
       // Hunters can pull you out of a long burn, but never in the first moments of one.
-      if (minutes > 2.5 && this.travelTime > O.travel.ambushAfter && this.room() > 4000 && (this.hunt -= dt * 0.8) <= 0) {
+      // Out in the open at full speed there's little that can catch you.
+      if (minutes > 2.5 && this.travelTime > O.travel.ambushAfter && this.room() > 4000 && (this.hunt -= dt * (this.pocket ? 0.8 : 0.25)) <= 0) {
         this.setTravel('off', 'ambush');
         this.send(f.budget + f.perMinute * minutes);
       }
       return;
     }
-    if (this.place && this.pending > 0 && (this.pending -= dt) <= 0) { this.send(this.place.guard * (0.75 + minutes * 0.12)); this.guarding = this.place; return; }
+    if (this.place && this.pending > 0 && (this.pending -= dt) <= 0) { // A place worth having is never held by one ship.
+      this.send(Math.max(2, this.place.guard * (1 + minutes * 0.14))); this.guarding = this.place; return; }
     if (this.time > this.nextCapital && this.travel === 'off' && this.challenge()) return;
     if ((this.hunt -= dt) > 0) return;
     this.send(this.owed || f.budget + f.perMinute * minutes);
@@ -797,3 +848,6 @@ export class OpenWorld extends World {
     spawnEnemy(this, type, b);
   }
 }
+
+/** As low as a ship can go over a world: the top of its air. */
+export const floorOf = (w: Planet) => w.radius * (w.archetype === 'gasGiant' || w.archetype === 'iceGiant' ? 1.012 : 1.025);

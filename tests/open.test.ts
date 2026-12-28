@@ -228,7 +228,8 @@ describe('flying through it', () => {
     const w = new OpenWorld(8), bot = new OpenBot(0.3), was = new Map<number, { v: Vector3; f: Vector3 }>();
     for (let i = 0; i < 60 * 240; i++) {
       w.step(bot.think(w, DT), DT);
-      const knocked = w.events.some((e) => ['blast', 'wave', 'impact', 'rip', 'kill', 'shift'].includes(e.t)) || w.tether.mode !== 'idle';
+      // Scraping or striking rock is a knock like any other: what's measured here is what engines alone can do.
+      const knocked = w.events.some((e) => ['blast', 'wave', 'impact', 'rip', 'kill', 'shift', 'spark', 'crack'].includes(e.t)) || w.tether.mode !== 'idle';
       w.events = [];
       for (const e of w.enemies) {
         const f = new Vector3(0, 0, -1).applyQuaternion(e.quat), o = was.get(e.id);
@@ -391,7 +392,7 @@ describe('the front', () => {
     shade.radius = shade.origin.distanceTo(shade.star) - 20 * KM;
     const side = new Vector3(-away.z, 0, away.x).normalize();
     // Move `open` clear of the moon's shadow cone at the exact same 20 km front distance.
-    open.origin.copy(p.pos).addScaledVector(away, p.radius * 2.0).addScaledVector(side, 220 * KM);
+    open.origin.copy(p.pos).addScaledVector(away, p.radius * 2.0).addScaledVector(side, p.radius * 3);
     open.radius = open.origin.distanceTo(open.star) - 20 * KM;
     expect(shade.sheltered).toBe(true);
     expect(open.sheltered).toBe(false);
@@ -492,14 +493,15 @@ describe('Phase 4 & 5: Modular arsenal, blueprint forge, and vast-system surviva
     expect(w.siteTTI(site)).toBeGreaterThan(10);
     expect(w.isCritical(site)).toBe(true);
 
-    // Gravity-assist slingshot skimming tangentially past a planet!
-    const p = w.planets[0]!;
+    // Gravity-assist slingshot: skimming past a world with the drive lit throws you on faster than the drive alone would.
+    const p = w.planets.find((x) => x.kind === 'giant' && !x.ring && x.zone > 1)!;
     const away = p.pos.clone().sub(w.star).normalize();
     const tang = new Vector3(-away.z, 0, away.x).normalize();
     w.origin.copy(p.pos).addScaledVector(away, p.radius * 1.4);
     w.player.pos.set(0, 0, 0);
-    w.player.vel.copy(tang).multiplyScalar(75);
-    w.step(idle, DT);
+    w.face(Math.atan2(-tang.x, -tang.z), Math.asin(tang.y));
+    for (let i = 0; i < 60 * 4; i++) w.step({ ...idle, travel: i === 1 }, DT);
+    expect(w.travel).toBe('on');
     expect(w.slingshot).toBeGreaterThan(0.1);
 
     // Flying through the Heliopause Escape Gate triggers Zone 4 + escaped event!

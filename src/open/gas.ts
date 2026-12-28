@@ -3,6 +3,7 @@ import { Fn, instanceIndex, sampler, texture, texture3D, textureStore, uniform, 
 import { O, type OpenWorld } from '../sim/openWorld';
 import type { Site, SiteKind, StarGenome } from '../sim/space';
 import { Fury } from './fury';
+import type { Seen } from './celestial';
 
 const N = 128;
 
@@ -94,53 +95,82 @@ fn marchGas(uv: vec2f, depthTex: texture_depth_2d, n: texture_3d<f32>, fac: text
   right: vec4f, up: vec4f, fwd: vec4f, away: vec4f, o1: vec4f, o2: vec4f, o3: vec4f, o4: vec4f,
   r0: vec4f, r1: vec4f, r2: vec4f, r3: vec4f, scales: vec4f, weights: vec4f,
   p0: vec4f, p1: vec4f, p2: vec4f, h0: vec4f, h1: vec4f, h2: vec4f, b0: vec4f, b1: vec4f, b2: vec4f, wide: vec4f,
-  lamp: vec4f, wave: vec4f, misc: vec4f, starRim: vec4f, starCore: vec4f, landA: mat4x4f, landB: mat4x4f, lookA: mat4x4f, lookB: mat4x4f, air: vec4f,
-  eye: vec4f, place: vec4f, other: vec4f, lit: vec4f, thickness: vec4f, toShadow: mat4x4f, shade: texture_depth_2d) -> vec4f {
+  lamp: vec4f, wave: vec4f, misc: vec4f, starRim: vec4f, starCore: vec4f, rt: vec4f, ext: vec4f, q0: vec4f, q1: vec4f, q2: vec4f, bg: vec4f, tintA: vec4f, tintB: vec4f, tintC: vec4f, jet: vec4f, jetHow: vec4f, landA: mat4x4f, landB: mat4x4f, lookA: mat4x4f, lookB: mat4x4f, air: vec4f,
+  eye: vec4f, place: vec4f, other: vec4f, lit: vec4f, thickness: vec4f, jit: vec4f, toShadow: mat4x4f, shade: texture_depth_2d) -> vec4f {
   let dim = vec2f(textureDimensions(depthTex));
-  let z = textureLoad(depthTex, vec2i(min(uv * dim, dim - 1.0)), 0);
-  let nd = vec2f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+  // Each frame looks through a slightly different point of its pixel, so over a few frames every screen pixel has had a ray of its own.
+  let through = clamp(uv + jit.xy / misc.xy, vec2f(0.0), vec2f(1.0));
+  let z = textureLoad(depthTex, vec2i(min(through * dim, dim - 1.0)), 0);
+  let nd = vec2f(through.x * 2.0 - 1.0, 1.0 - through.y * 2.0);
   let v = fwd.xyz + right.xyz * nd.x * right.w + up.xyz * nd.y * up.w;
   let len = length(v); let d = v / len;
-  let near = fwd.w; let far = 4.0e6;
+  let near = fwd.w; let far = 1.0e13;
   let hit = near * far / (z * (far - near) + near) * len;
-  // Extend raymarch depth cap to 2.5e6 (2,500 km) so distant planets up to 1,900 km are NEVER sliced in half!
-  let tmax = min(hit, 2.5e6);
-  let sky = z < 2.0e-7;
+  let tmax = hit;
+  let sky = z <= 0.0;
 
   let D = away.w; let gap = o1.w; let R = D - gap;
-  let c = -away.xyz * D;
-  let heat = o4.w; let frame = o3.w; let arms = lamp.w;
-  let thick = clamp(gap * 0.3, 260.0, 42000.0);
+  // Everything about the front is worked out from how far ahead of it a point is, never from its distance to the star:
+  // the star is a million kilometres off, and a number that size can't hold a metre.
+  let da = dot(d, away.xyz); let sinA = sqrt(max(0.0, 1.0 - da * da));
+  // Right under it, its arms reach round you. From any further off that would be a bowl turned to face whoever's looking, so it fades out
+  // within the last hundred kilometres.
+  let farK = smoothstep(0.03, 0.5, gap / R);
+  let heat = o4.w; let frame = o3.w; let arms = lamp.w * (1.0 - smoothstep(0.02, 0.2, gap / R)) * (1.0 - smoothstep(3.0e4, 3.0e5, gap));
+  let thick = clamp(gap * 0.3, 260.0, max(260.0, R * 0.045));
+  let reachA = 8.0 * max(gap, 0.0) + 3.0e5;
+  // Fingers are a thing you see from far off: close under the wall there's only the wall.
+  let fing = min(R * ext.y, max(gap, 0.0) * 0.12) * smoothstep(0.02, 0.12, gap / R);
+  // Whatever it throws out, it never reaches the eye before the shock itself does: the view from a live ship is always from outside.
+  let room = 0.65 * max(gap, 0.0) + 400.0;
   let px = uv * misc.xy;
   let ign = fract(52.9829189 * fract(dot(floor(px) + frame * 5.588238, vec2f(0.06711056, 0.00583715))));
 
-  // ---- The front: a ragged, hydrodynamically unstable supernova shockfront round the dying star ----
-  // Rayleigh-Taylor plasma lobes, erupting plumes, and curling arms make the silhouette genuinely jagged & organic (never a smooth ball!).
-  var tf = 0.0;
-  for (var k = 0; k < 72; k++) {
-    let e = d * tf - c; let r = length(e); let dirE = e / max(r, 1.0);
-    let side = length(d * tf - away.xyz * dot(d * tf, away.xyz));
-    // Multi-scale Rayleigh-Taylor surface roughness deforms the outer shockfront silhouette asymmetrically!
-    let rt1 = textureSampleLevel(n, s, r0.xyz + dirE * 1.15, 0.0).r - 0.48;
-    let rt2 = textureSampleLevel(n, s, r1.xyz + dirE * 3.1, 0.0).b - 0.48;
-    let rtLobe = (rt1 * 0.72 + rt2 * 0.34) * thick * 0.95;
-    let f = r - R - 0.85 * (thick + arms * side + burst(dirE, R, p0, p1, p2, h0, h1, h2).x) - rtLobe;
-    if (f < 30.0 + tf * 0.004) { break; }
-    tf += f * 0.56;
-    if (tf > 2.5e6 || k == 71) { tf = 1.0e9; break; }
+  // ---- The front: a ragged, unstable shock round the dying star ----
+  // Found by walking down onto it from the nearest sphere that holds all of it.
+  let top = 0.85 * (thick + arms * reachA + h0.x + h1.x + h2.x) + thick * 1.01 + fing * 2.4 + 60.0;
+  let bD = D * da; let kT = (gap - top) * (D + R + top); let discT = bD * bD - kT;
+  var tf = 1.0e30; var tEnd = 0.0;
+  if (discT > 0.0 && (kT <= 0.0 || bD < 0.0)) {
+    let sq = sqrt(discT);
+    tf = select(kT / (sq - bD), 0.0, kT <= 0.0); tEnd = select(sq - bD, -kT / (sq + bD), bD > 0.0);
+    var found = false; var lo = tf; var hi = -1.0;
+    for (var k = 0; k < 56; k++) {
+      let p = d * tf; let dirE = normalize(p + away.xyz * D);
+      var up = lifted(dirE, tf * sinA, thick, arms, reachA, fing, rt, ext, n, s, false).x + 0.85 * burst(p, dirE, p0, p1, p2, h0, h1, h2).x;
+      up = min(up, room + 0.9 * tf * sinA); let lg = lag(p, away.xyz * D, up, q0, q1, q2, bg); up -= lg.x;
+      let f = ahd(tf, da, D, gap) - up; let eps = 30.0 + tf * 0.003;
+      if (f < eps && f > -4.0 * eps) { found = true; break; }
+      if (f < 0.0) {
+        // Gone in past it. From here on the surface is known to lie between the last place outside and this one, and is closed in on by halves.
+        found = true; hi = tf;
+        if (hi - lo < eps) { break; }
+        tf = select(0.5 * (lo + hi), max(lo, tf + f * 0.8), hi - lo < -f * 1.6); continue;
+      }
+      lo = tf;
+      if (hi > 0.0) { if (hi - lo < eps) { tf = hi; break; } tf = 0.5 * (lo + hi); continue; }
+      var step = f * mix(0.56, 0.3, lg.y);
+      // A ray skimming along it creeps: after a fair try, it is paced the rest of the way through, so the edge of the ball is found as surely as its face.
+      if (k >= 22) { step = max(step, (tEnd - tf) / 14.0); }
+      tf += step;
+      if (tf > tEnd) { break; }
+    }
+    if (!found) { tf = 1.0e30; }
   }
   let tstart = tf;
 
   var L = vec3f(0.0); var T = 1.0;
-  var F = vec3f(0.0); var FT = 1.0; var at = 0.0; var seen = 0.0; var tfront = 1.0e9;
-  if (tf < 1.0e8 && tmax > tstart) {
-    let facing = max(0.0, dot(d, -away.xyz));
-    let core = pow(facing, 14.0);
-    let q0 = d * tstart; let within = 1.0 - smoothstep(-160.0, 200.0, gap);
-    let n0 = normalize(q0 - c);
-    let base = thick + 2400.0 * within + arms * length(q0 - away.xyz * dot(q0, away.xyz));
-    let th = base + burst(n0, R, p0, p1, p2, h0, h1, h2).x * 0.7;
+  var F = vec3f(0.0); var FT = 1.0; var at = 0.0; var seen = 0.0; var tfront = 1.0e30;
+  if (tf < 1.0e29 && tmax > tstart) {
+    let facing = max(0.0, -da);
+    let core0 = pow(facing, 14.0);
+    let q0s = d * tstart; let within = 1.0 - smoothstep(-160.0, 200.0, gap);
+    let n0 = normalize(q0s + away.xyz * D);
+    let base = thick + 2400.0 * within + arms * min(tstart * sinA, reachA);
+    let th = base + burst(q0s, n0, p0, p1, p2, h0, h1, h2).x * 0.7;
     let ndv = abs(dot(d, n0));
+    // Near, the way to the star's heart glows through. From far off the whole face does, darker toward its edge as any ball of fire is.
+    let core = mix(core0, 0.2 + 0.2 * ndv, farK);
     let graze = clamp(ndv, 0.22, 1.0);
     let ds = th * 2.35 / 26.0 / graze; var last = 0.0;
     // Subtle wispy ionized grazing mist along ragged outer cloud crests (zero opaque chalk-white cutout border!).
@@ -148,17 +178,19 @@ fn marchGas(uv: vec2f, depthTex: texture_depth_2d, n: texture_3d<f32>, fac: text
     let rimGraze = clamp(1.0 - ndv, 0.0, 1.0);
     let shockSheath = (pow(rimGraze, 4.6) * pow(shellTex.b, 1.4) * starRim.xyz * 0.34
                     + pow(rimGraze, 12.0) * shellTex.g * mix(starRim.xyz, vec3f(1.8, 1.5, 1.15), 0.5) * 0.28)
-                    * (1.0 - within) * smoothstep(2.4e6, 2.2e5, tstart);
+                    * (1.0 - within) * smoothstep(40.0, 4.0, tstart / max(gap, 7.0e4)) * (1.0 - farK);
     // The pattern is pinned to the point of the front nearest you and grows out of it.
     let pin = away.xyz * gap;
     let ashBias = starRim.w;
     for (var k = 0; k < 26; k++) {
       let t = tstart + (f32(k) + ign) * ds;
       if (t > tmax || FT < 0.012) { break; }
-      let p = d * t; let e = p - c; let rs = length(e); let dirE = e / max(rs, 1.0);
-      let b = burst(dirE, R, p0, p1, p2, h0, h1, h2);
-      let rt1 = textureSampleLevel(n, s, r0.xyz + dirE * 1.15, 0.0).r - 0.48;
-      let x = min((R + (base + b.x) * 0.85 + rt1 * thick * 0.72 - rs) / (th * 1.7), 0.8 + smoothstep(-200.0, 600.0, gap)); last = x;
+      let p = d * t; let dirE = normalize(p + away.xyz * D);
+      let b = burst(p, dirE, p0, p1, p2, h0, h1, h2);
+      let lf = lifted(dirE, t * sinA, thick, arms, reachA, fing, rt, ext, n, s, true); let fz = lf.y * farK;
+      let up0 = min(lf.x + 0.85 * b.x, room + 0.9 * t * sinA) + 0.85 * 2400.0 * within;
+      let lg = lag(p, away.xyz * D, up0, q0, q1, q2, bg); let up = up0 - lg.x;
+      let x = min((up - ahd(t, da, D, gap)) / (th * 1.7), 0.8 + smoothstep(-200.0, 600.0, gap)); last = x;
       let q = p + pin;
       let fit = log(scales / (t * 0.75 + 300.0)); let w = weights * exp(-fit * fit * 0.3) + 1.0e-5; let ws = w / (w.x + w.y + w.z + w.w);
       var a1 = vec4f(0.46, 0.5, 0.0, 0.45); if (ws.x > 0.05) { a1 = textureSampleLevel(n, s, r0.xyz + q / scales.x, 0.0); }
@@ -178,9 +210,10 @@ fn marchGas(uv: vec2f, depthTex: texture_depth_2d, n: texture_3d<f32>, fac: text
                     + textureSampleLevel(n, s, r0.xyz + backQ / scales.x, 0.0).a * 0.38;
         let backClear = exp(-smoothstep(0.30, 0.72, backOcc) * 3.1);
 
-        let hot = clamp(x * 0.88 + (body - 0.5) * 0.96 + core * 0.38 * (1.0 - within) + b.y * 0.35, 0.0, 1.4);
+        // Where the fire meets a world it piles up against it: a collar of the hottest gas there is.
+        let hot = clamp(x * 0.88 + (body - 0.5) * 0.96 + core * 0.38 * (1.0 - within) + b.y * 0.35 + lg.z * 0.7 + fz * 0.08, 0.0, 1.4);
         // Sculptural Worley-eroded dark volcanic obsidian ash cathedrals (thick fronts pitch-dark, thin backlit crests glowing copper!).
-        let dark = smoothstep(0.36, 0.66, (pits + (body - 0.5) * 0.36) * ashBias) * (1.0 - smoothstep(0.46, 1.05, x + b.y));
+        let dark = smoothstep(0.36, 0.66, (pits + (body - 0.5) * 0.36) * ashBias) * (1.0 - smoothstep(0.46, 1.05, x + b.y + lg.z)) * (1.0 - 0.8 * fz);
         let crest = smoothstep(0.10, 0.42, dark) * smoothstep(0.88, 0.36, dark);
         let silverLining = backClear * crest;
 
@@ -192,7 +225,7 @@ fn marchGas(uv: vec2f, depthTex: texture_depth_2d, n: texture_3d<f32>, fac: text
 
         let vein = pow(clamp(fil * 1.04, 0.0, 1.0), 15.0);
         let furnaceCol = mix(starCore.xyz * 0.16, mix(starCore.xyz, vec3f(3.2, 2.55, 1.75), smoothstep(0.48, 1.12, hot)), smoothstep(0.14, 0.68, hot));
-        var em = furnaceCol * (hot * hot * 0.15 + vein * 4.4 * (0.10 + hot)) * (1.0 - dark * 0.985) * (0.36 + 0.50 * core * (1.0 - within) + b.y * 0.70);
+        var em = furnaceCol * (hot * hot * 0.15 + vein * 4.4 * (0.10 + hot)) * (1.0 - dark * 0.985) * (0.36 + 0.50 * core * (1.0 - within) + b.y * 0.70 + lg.z * 1.1 + fz * 0.1);
         // Deep pitch-dark obsidian ash body + burnt-copper backlit volcanic rim glow + cool outer grazing mist!
         em += vec3f(0.006, 0.005, 0.005) * dark;
         em += mix(starCore.xyz * 0.55, vec3f(2.4, 1.25, 0.48), silverLining) * silverLining * 0.92;
@@ -215,75 +248,25 @@ fn marchGas(uv: vec2f, depthTex: texture_depth_2d, n: texture_3d<f32>, fac: text
   }
   var placed = seen < 0.004;
 
-  // ---- Delicate Wispy Solar Magnetic Prominence Arches (NASA SDO fibrous filaments, NEVER a thick neon hoop!) ----
-  var prom = vec3f(0.0);
-  if (gap > 8000.0 && tmax > 12000.0) {
-    let tAnim = o2.w;
-    let refUp = select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(away.y) > 0.9);
-    let sideU = normalize(cross(refUp, away.xyz));
-    let sideV = cross(away.xyz, sideU);
-    let Rvis = R + thick * 0.65;
-    let cosLimb = clamp(Rvis / max(D, Rvis + 1.0), 0.14, 0.965);
-    let sinLimb = sqrt(max(0.005, 1.0 - cosLimb * cosLimb));
-    for (var m = 0; m < 5; m++) {
-      let fm = f32(m);
-      let phase = fract(tAnim * (0.011 + fm * 0.0027) + fm * 0.21);
-      let life = sin(phase * 3.14159265);
-      if (life < 0.10) { continue; }
-      let ang = fm * 1.256 + 0.22 + sin(tAnim * 0.009 + fm * 2.1) * 0.06;
-      let limbDir = normalize(sideU * cos(ang) + sideV * sin(ang));
-      let footDir = normalize(away.xyz * cosLimb + limbDir * sinLimb);
-      let spanDir = normalize(cross(away.xyz, limbDir));
-      let planeN = normalize(cross(footDir, spanDir));
-      let archCenter = c + footDir * (Rvis * 1.03);
-      let denom = dot(d, planeN);
-      if (abs(denom) < 0.03) { continue; }
-      let tp = dot(archCenter, planeN) / denom;
-      if (tp <= 4000.0 || tp >= tmax) { continue; }
-      let hp = d * tp - archCenter;
-      let lx = dot(hp, spanDir);
-      let ly = dot(hp, footDir);
-      if (ly < -Rvis * 0.02) { continue; }
-      // Asymmetric solar magnetic dipole arch (9%–14% of Rvis), stretched & turbulently frayed into braided plasma strands!
-      let baseR = Rvis * (0.095 + 0.042 * sin(fm * 2.9 + 0.8)) * (0.76 + 0.32 * phase);
-      let phi = atan2(ly, lx);
-      let warpN = textureSampleLevel(n, s, vec3f(phi * 1.6 - tAnim * 0.04 + fm * 0.37, fm * 0.61, 0.23), 0.0);
-      let archRx = baseR * (1.18 + 0.24 * (warpN.r - 0.5));
-      let archRy = baseR * (0.76 + 0.36 * (warpN.g - 0.5) + 0.14 * sin(phi * 2.0 + fm));
-      let rEll = length(vec2f(lx / max(archRx, 1.0), ly / max(archRy, 1.0)));
-      // Thin feathery plasma flux-rope ribbons tapering gracefully toward the top of the loop!
-      let apexThin = 0.45 + 0.55 * (1.0 - clamp(sin(phi), 0.0, 1.0));
-      let tubeW = (0.048 + 0.022 * (1.0 - life)) * apexThin;
-      let dTube = abs(rEll - 1.0);
-      if (dTube > tubeW * 4.5) { continue; }
-      let footFade = smoothstep(-0.04, 0.28, sin(phi));
-      let strand1 = textureSampleLevel(n, s, vec3f(phi * 3.4 - tAnim * 0.06 + fm * 0.31, rEll * 6.5, fm * 0.43), 0.0).b;
-      let strand2 = textureSampleLevel(n, s, vec3f(phi * 7.8 + tAnim * 0.09, dTube / max(tubeW, 0.001) * 2.4, fm * 0.71), 0.0).g;
-      // Split into fine braided filaments with genuine dark gaps between strands!
-      let braid = smoothstep(0.32, 0.82, strand1 * 0.62 + strand2 * 0.52);
-      let coreStrand = exp(-pow(dTube / (tubeW * 0.45), 2.0)) * braid;
-      let softVeil = exp(-pow(dTube / (tubeW * 1.9), 2.0)) * (0.22 + 0.55 * strand1);
-      let loopCol = mix(starCore.xyz * 0.85, vec3f(2.6, 1.45, 0.62), coreStrand);
-      let intensity = (coreStrand * 0.72 + softVeil * 0.22) * footFade * life * (0.65 + 0.35 * misc.w);
-      let behindFront = select(1.0, FT, tp > tfront);
-      prom += loopCol * intensity * behindFront;
-    }
-  }
-
   // ---- Shock waves: thin shells, brightest where you look along them ----
-  var ts = vec3f(1.0e9); var sheet = array<vec3f, 3>(vec3f(0.0), vec3f(0.0), vec3f(0.0));
-  let bq = dot(d, c);
+  var ts = vec3f(1.0e30); var sheet = array<vec3f, 3>(vec3f(0.0), vec3f(0.0), vec3f(0.0));
+  let bq = -bD;
   for (var w = 0; w < 3; w++) {
     let r = wave[w]; if (r <= 0.0) { continue; }
-    let S = R + r; let disc = bq * bq - (D * D - S * S); if (disc <= 0.0) { continue; }
-    let q = sqrt(disc); let t = select(bq - q, bq + q, S > D); if (t <= 0.0 || t > min(tmax, 9.0e5)) { continue; }
-    let p = d * t; let edge = clamp(1.0 / (0.05 + abs(dot(d, normalize(p - c)))), 1.0, 9.0);
+    let S = R + r; let kk = (gap - r) * (D + S); let disc = bq * bq - kk; if (disc <= 0.0) { continue; }
+    let q = sqrt(disc);
+    // Outside it, the near side; inside it, the way out. Each written so nothing large is taken from anything large.
+    var t = -1.0;
+    if (kk > 0.0) { if (bq > 0.0) { t = kk / (bq + q); } } else { t = select(-kk / (q - bq), bq + q, bq >= 0.0); }
+    if (t <= 0.0 || t > min(tmax, max(9.0e5, 3.0 * abs(gap)))) { continue; }
+    let p = d * t; let edge = clamp(1.0 / (0.05 + abs(dot(d, normalize(p + away.xyz * D)))), 1.0, 9.0);
     let tex = textureSampleLevel(n, s, r1.xyz + p / 61000.0, 0.0); let fine = textureSampleLevel(n, s, r2.xyz + p / 13000.0, 0.0);
     let close = smoothstep(24000.0, 5000.0, t); let tiny = textureSampleLevel(n, s, r3.xyz + p / 2900.0, 0.0);
-    let thread = pow(clamp(mix(tex.b * 0.55 + fine.b * 0.47, fine.b * 0.42 + tiny.b * 0.6, close), 0.0, 1.0), 8.0);
+    // Too far off to see its threads, it's a plain pale arc.
+    let thread = mix(pow(clamp(mix(tex.b * 0.55 + fine.b * 0.47, fine.b * 0.42 + tiny.b * 0.6, close), 0.0, 1.0), 8.0), 0.1, smoothstep(4.0e5, 9.0e5, t));
     let calm = mix(thread, 0.14, smoothstep(3.5, 7.5, edge));
     // Whisper-thin, clean pale-gold shock arc — never smears noise across the screen.
-    ts[w] = t; sheet[w] = mix(vec3f(0.75, 0.78, 0.84), vec3f(1.4, 0.95, 0.58), calm) * (0.004 + 0.08 * calm) * edge * (0.05 + 0.95 * smoothstep(1.8, 5.5, edge)) * misc.w * smoothstep(0.0, 1400.0, t) * smoothstep(400.0, 12000.0, r);
+    ts[w] = t; sheet[w] = mix(vec3f(0.75, 0.78, 0.84), vec3f(1.4, 0.95, 0.58), calm) * (0.004 + 0.08 * calm) * edge * (0.05 + 0.95 * smoothstep(1.8, 5.5, edge)) * misc.w * smoothstep(0.0, 1400.0, t) * smoothstep(400.0, 12000.0, r) / (1.0 + r * r / 4.0e9);
   }
 
   // ---- Banks of gas ----
@@ -320,7 +303,7 @@ fn marchGas(uv: vec2f, depthTex: texture_depth_2d, n: texture_3d<f32>, fac: text
     var lump = 0.2; var bank = 0.0;
     if (land.w > 0.13) { bank = (textureSampleLevel(n, s, o1.yzx + p.yzx / 500000.0, 0.0).r - 0.5) * smoothstep(0.13, 0.22, land.w) * 1.3; lump = 0.3; } let floorAt = 0.79 - land.w;
     let cover = big.r + bank - floorAt - 0.12 * exp(-tm / 40000.0);
-    let rel = p - c; let rs = length(rel); let ahead = rs - R;
+    let ahead = ahd(tm, da, D, gap);
     var singe = exp(-max(ahead, 0.0) / (2600.0 + thick * 0.8)) * misc.w;
     if (cover <= -0.2 - lump * 0.12 && singe < 0.01) { continue; }
     let mid = textureSampleLevel(n, s, o2.xyz + p / 96000.0, 0.0);
@@ -333,7 +316,7 @@ fn marchGas(uv: vec2f, depthTex: texture_depth_2d, n: texture_3d<f32>, fac: text
     let sigma = dens * dens * (0.3 + 0.7 * dens) / 14000.0 + singe / 95000.0;
     if (sigma < 1.0e-8) { continue; }
     // Lit from the side as well as from behind you: a bank seen with the light square on it is flat.
-    let out = rel / rs; let sun = normalize(-out + lamp.xyz);
+    let out = normalize(p + away.xyz * D); let sun = normalize(-out + lamp.xyz);
     let ls = 5000.0 + tm * 0.05;
     let lp = p + sun * ls; let lp2 = p + sun * ls * 2.7;
     let g1 = textureSampleLevel(n, s, o2.xyz + lp / 96000.0, 0.0); let g2 = textureSampleLevel(n, s, o2.xyz + lp2 / 96000.0, 0.0);
@@ -342,11 +325,14 @@ fn marchGas(uv: vec2f, depthTex: texture_depth_2d, n: texture_3d<f32>, fac: text
     let lit = exp(-(smoothstep(0.0, 0.26, sh1) * 2.9 + smoothstep(0.0, 0.26, sh2) * 2.7));
     let kind = textureSampleLevel(n, s, o1.zxy + p.zxy / 1500000.0, 0.0).r;
     let albedo = mix(mix(vec3f(0.42, 0.52, 0.66), vec3f(0.74, 0.67, 0.6), smoothstep(0.44, 0.66, kind)), vec3f(0.12, 0.07, 0.05), smoothstep(0.5, 0.8, fray) * 0.5 * (1.0 - smoothstep(0.1, 0.22, land.w))) * land.xyz;
-    let reach = exp(-max(ahead, 0.0) / 700000.0) * 0.75 + 0.25;
+    // Light thins with the square of the distance from where it's made.
+    let fall = R / (R + max(ahead, 0.0)); let reach = 0.25 + 0.75 * fall * fall;
     var glow = albedo * (sunCol * lit * phase * reach * 1.75 + vec3f(0.004, 0.007, 0.012) + sunCol * (0.012 + 0.03 * smoothstep(0.13, 0.22, land.w)));
     // Thin edges shine faintly by themselves: oxygen blue-green, hydrogen red, as in any photograph of a nebula.
     let rim = dens * (1.0 - dens) * 4.0 * (0.25 + 1.5 * fray * fray * fray);
     glow += mix(vec3f(0.004, 0.017, 0.022), vec3f(0.02, 0.0065, 0.006), smoothstep(0.38, 0.58, kind)) * rim * lamp2(big.b) * (1.0 - smoothstep(0.1, 0.22, land.w));
+    // Gas the radiation has stripped bare makes light of its own, lit or not: blue where it's thin and hot, magenta where hydrogen is closing up again.
+    if (thickness.w > 0.0) { glow += (mix(vec3f(0.05, 0.16, 0.42), vec3f(0.30, 0.07, 0.26), smoothstep(0.4, 0.62, kind)) * rim * lamp2(big.b) * 0.5 + vec3f(0.03, 0.07, 0.2) * dens * 0.12) * thickness.w; }
     glow += vec3f(0.42, 0.13, 0.036) * singe * (0.12 + mid.b * mid.b * 1.2);
     for (var w = 0; w < 3; w++) {
       let r = wave[w];
@@ -356,7 +342,15 @@ fn marchGas(uv: vec2f, depthTex: texture_depth_2d, n: texture_3d<f32>, fac: text
     L += T * a * glow; T *= 1.0 - a;
   }
   if (!placed) { L += T * F; T *= FT; }
-  L += prom * (0.35 + 0.65 * T);
+  // What stands out in front of the fire is not dimmed by it.
+  let clear = select(T, T / max(FT, 0.02), seen >= 0.004);
+  if (q0.w + q1.w + q2.w > 0.0) {
+    let lb = 0.85 * thick;
+    L += clear * (nearWorld(d, tmax, tfront, FT, q0, bg.x, tintA, away.xyz * D, da, D, gap, lb, n, s, rt, starCore)
+      + nearWorld(d, tmax, tfront, FT, q1, bg.y, tintB, away.xyz * D, da, D, gap, lb, n, s, rt, starCore)
+      + nearWorld(d, tmax, tfront, FT, q2, bg.z, tintC, away.xyz * D, da, D, gap, lb, n, s, rt, starCore));
+  }
+  if (jet.w > 0.0) { L += clear * jets(d, away.xyz * D, R, tmax, tfront, FT, jet, jetHow, n, s, rt, starRim, starCore); }
   if (sky && T > 0.01) { L += T * deep(d, mu, sunCol, n, s) * air.xyz; }
   if (thickness.x + thickness.y > 0.0) { let h = haze(d, tmax, ign, eye, place, other, lit, thickness, toShadow, shade, n, s, o3.xyz, o4.xyz, -away.xyz); L = h.xyz + h.w * L; T *= h.w; }
   return vec4f(L, T);
@@ -364,13 +358,128 @@ fn marchGas(uv: vec2f, depthTex: texture_depth_2d, n: texture_3d<f32>, fac: text
 ${HAZE}
 fn lamp2(x: f32) -> f32 { return 0.4 + 1.6 * x * x; }
 /** How far plumes lift the front's surface in a direction from the star, and how hot they still are there. */
-fn burst(e: vec3f, R: f32, p0: vec4f, p1: vec4f, p2: vec4f, h0: vec4f, h1: vec4f, h2: vec4f) -> vec2f {
-  return one(e, R, p0, h0) + one(e, R, p1, h1) + one(e, R, p2, h2);
+fn burst(p: vec3f, e: vec3f, p0: vec4f, p1: vec4f, p2: vec4f, h0: vec4f, h1: vec4f, h2: vec4f) -> vec2f {
+  return one(p, e, p0, h0) + one(p, e, p1, h1) + one(p, e, p2, h2);
 }
-fn one(e: vec3f, R: f32, p: vec4f, h: vec4f) -> vec2f {
+/** One plume: q is where on the front it stands, measured from the camera like everything else, and how wide. */
+fn one(p: vec3f, e: vec3f, q: vec4f, h: vec4f) -> vec2f {
   if (h.x <= 0.0) { return vec2f(0.0); }
-  let o = (e - p.xyz) * R / p.w; let k = exp(-dot(o, o) * 2.4);
+  let v = p - q.xyz; let o = (v - e * dot(v, e)) / q.w; let k = exp(-dot(o, o) * 2.4);
   return vec2f(h.x * k, h.y * k);
+}
+/** How far ahead of the front a point along the ray is. Exact to a metre at any distance from the star. */
+fn ahd(t: f32, da: f32, D: f32, gap: f32) -> f32 {
+  let r = sqrt(max(D * D + t * t + 2.0 * t * D * da, 1.0));
+  return gap + t * (t + 2.0 * D * da) / (r + D);
+}
+/**
+ * How far the surface of the fire stands out from the bare shock in a direction from the star: its skin, its broad swells,
+ * and the fingers that heavy gas shoved through light gas always grows.
+ */
+fn lifted(e: vec3f, side: f32, thick: f32, arms: f32, reachA: f32, fing: f32, rt: vec4f, ext: vec4f, n: texture_3d<f32>, s: sampler, fine: bool) -> vec2f {
+  let a = textureSampleLevel(n, s, rt.xyz + e * 1.15, 0.0).r - 0.48;
+  // Finding the surface needs its shape, not its grain: the smaller swells and buds are left for the shading.
+  var b = 0.0; if (fine || fing <= thick * 0.05) { b = textureSampleLevel(n, s, rt.yzx + e * 3.1, 0.0).b - 0.48; }
+  var up = 0.85 * (thick + arms * side * reachA / (side + reachA)) + (a * 0.72 + b * 0.34) * thick * 0.95;
+  var fz = 0.0;
+  if (fing > thick * 0.05) {
+    let w = e + vec3f(a, b, a - b) * 0.06;
+    let c1 = textureSampleLevel(n, s, rt.zxy + w * ext.x * 0.5 + rt.w * 0.004, 0.0);
+    var c2 = vec4f(0.5); if (fine) { c2 = textureSampleLevel(n, s, rt.xzy + w * ext.x * 1.6 - rt.w * 0.007, 0.0); }
+    // Round-headed columns, some of them budding smaller ones. Each stands on a broad swell of its own, so there's no clean ball underneath for them to be stuck onto.
+    let k1 = pow(smoothstep(0.36, 0.74, c1.g), 1.35); let k2 = smoothstep(0.5, 0.74, c2.g) * (0.35 + k1);
+    up += fing * ((c1.r - 0.4) * 1.0 + k1 * 1.15 + k2 * 0.42);
+    fz = clamp(k1 + 0.4 * k2, 0.0, 1.0) * smoothstep(thick * 0.05, thick * 0.6, fing);
+  }
+  return vec2f(up, fz);
+}
+/**
+ * Round a world the fire is reaching: the glow of the gas just ahead of the wall, with the world's shadow standing in it as a
+ * dark shaft, and the world's own air torn off its edge and streaming away down the far side.
+ */
+fn nearWorld(d: vec3f, tmax: f32, tfront: f32, FT: f32, q: vec4f, g: f32, tint: vec4f, star: vec3f, da: f32, D: f32, gap: f32, lb: f32, n: texture_3d<f32>, s: sampler, rt: vec4f, starCore: vec4f) -> vec3f {
+  let rb = q.w; if (rb <= 0.0) { return vec3f(0.0); }
+  let sIn = rb - g + lb;
+  let act = smoothstep(-2.6 * rb, -0.4 * rb, sIn) * (1.0 - smoothstep(4.2 * rb, 5.6 * rb, sIn));
+  if (act <= 0.0) { return vec3f(0.0); }
+  let u = normalize(q.xyz + star);
+  let cc = q.xyz + u * (1.2 * rb); let reach = 3.6 * rb;
+  let b = dot(d, cc); let h2 = reach * reach - (dot(cc, cc) - b * b); if (h2 <= 0.0) { return vec3f(0.0); }
+  let hq = sqrt(h2); let ta = max(b - hq, 0.0); let tb = min(b + hq, tmax); if (tb <= ta) { return vec3f(0.0); }
+  let dt = (tb - ta) / 20.0; var acc = vec3f(0.0);
+  let torn = smoothstep(0.0, 0.8 * rb, sIn); let len = rb * (0.3 + 0.22 * min(max(sIn, 0.0) / rb, 2.0));
+  for (var i = 0; i < 20; i++) {
+    let t = ta + (f32(i) + 0.5) * dt; let v = d * t - q.xyz; let z = dot(v, u); let lat = v - u * z; let rho = length(lat);
+    let bare = ahd(t, da, D, gap) - lb; let ah = bare + lee(lat, u, rho, rb, max(sIn, 0.0)).x;
+    if (ah < 0.0) { continue; }
+    // The world's shadow: a shaft down the far side, narrowing, its edges going soft with distance.
+    var lit = 1.0;
+    if (z > 0.0) { let k = z / rb; lit = smoothstep(rb * max(0.2, 1.0 - 0.1 * k), rb * (1.03 + 0.2 * k), rho); }
+    let glow = exp(-ah / (0.3 * rb)) * exp(-rho * rho / (rb * rb * 6.0)) * lit;
+    // Its air, dragged off round the edge: a hollow sleeve of streamers, closing in behind.
+    let zr = max(z, 0.0) / rb; let wide = 0.17 * rb * (1.0 + 0.25 * zr);
+    let off = (rho - rb * (1.02 - 0.06 * zr)) / wide;
+    let streak = textureSampleLevel(n, s, rt.xyz + lat / rb * 0.9 + u * (z / rb * 0.11 - rt.w * 0.035), 0.0);
+    let tail = exp(-off * off) * smoothstep(-0.5 * rb, 0.3 * rb, z) * exp(-max(z, 0.0) / len) * torn * smoothstep(0.0, 0.3 * rb, bare) * (0.15 + 2.2 * streak.b * streak.b + 0.6 * streak.g);
+    let col = starCore.xyz * glow * 0.035 * (0.4 + streak.g) + mix(tint.xyz, starCore.xyz * 0.5, 0.4) * tail * tint.w * 0.3 * smoothstep(0.2 * rb, 1.6 * rb, t);
+    acc += col * select(1.0, FT, t > tfront) * dt / rb;
+  }
+  return acc * act;
+}
+/**
+ * Jets out of the star's poles: narrow cones of gas far faster than the rest, knotted where they've stuttered. Thin enough
+ * to see through, so each is summed along the line of sight by where that line passes nearest its axis.
+ */
+fn jets(d: vec3f, star: vec3f, R: f32, tmax: f32, tfront: f32, FT: f32, jet: vec4f, how: vec4f, n: texture_3d<f32>, s: sampler, rt: vec4f, starRim: vec4f, starCore: vec4f) -> vec3f {
+  let a = jet.xyz; let c = -star; let bb = dot(d, a); let den = 1.0 - bb * bb; if (den < 1.0e-4) { return vec3f(0.0); }
+  let dc = dot(d, c); let ac = dot(a, c);
+  let t = (dc - bb * ac) / den; if (t <= 0.0 || t > tmax) { return vec3f(0.0); }
+  var z = (bb * dc - ac) / den;
+  if (z < 0.0 && how.z < 0.5) { return vec3f(0.0); }
+  let sgn = sign(z); z = abs(z);
+  let lo = R * 0.96; let hi = R * (1.0 + jet.w); if (z < lo || z > hi) { return vec3f(0.0); }
+  let miss = length(d * t - (c + a * sgn * z)); let wide = how.x * z;
+  let k = (z - lo) / (hi - lo);
+  let knot = textureSampleLevel(n, s, rt.yzx + vec3f(z / R * how.w * 0.07 - rt.w * 0.004, sgn * 0.37, 0.11), 0.0);
+  let fine = textureSampleLevel(n, s, rt.zxy + vec3f(z / R * how.w * 0.23 - rt.w * 0.012, miss / wide * 0.12, sgn * 0.23), 0.0);
+  let core = exp(-miss * miss / (wide * wide * 0.16)); let sheath = exp(-miss * miss / (wide * wide));
+  let along = pow(1.0 - k, 0.8) * smoothstep(0.0, 0.03, k) * (0.45 + 1.5 * knot.r * knot.r) * (0.8 + 0.4 * fine.g);
+  // Seen from inside one there'd be nothing else to see, and nobody left to see it: it thins out round the eye.
+  // It is thin: a long look through it from far off shows it, and from beside it there's nothing to see.
+  let eyeZ = dot(-c, a); let eyeOff = length(-c - a * eyeZ) / max(how.x * abs(eyeZ), 1.0);
+  let col = (mix(starRim.xyz, vec3f(1.5, 1.7, 2.0), 0.5) * core * 3.4 + starCore.xyz * sheath * 0.5) * along * how.y / max(sqrt(den), 0.2) * smoothstep(1.5, 9.0, eyeOff) * smoothstep(5.0 * wide, 22.0 * wide, t) * smoothstep(0.04, 0.35, (length(star) - R) / R);
+  return col * select(1.0, FT, t > tfront);
+}
+/**
+ * What a world in the way does to the front. The fire can't go through it: it stops at the near face, pours round the
+ * sides and takes its time closing again behind. x: how far the surface is held back here, y: how near this is to a
+ * world's edge (so the search treads carefully), z: how hard the fire is piled up against the world.
+ */
+fn lag(p: vec3f, star: vec3f, up: f32, q0: vec4f, q1: vec4f, q2: vec4f, bg: vec4f) -> vec3f {
+  return lag1(p, star, up, q0, bg.x) + lag1(p, star, up, q1, bg.y) + lag1(p, star, up, q2, bg.z);
+}
+fn lag1(p: vec3f, star: vec3f, up: f32, q: vec4f, g: f32) -> vec3f {
+  // Counted from when the fire you can see touches it, which is before the bare shock does.
+  let rb = q.w; let sIn = rb - g + up;
+  if (rb <= 0.0 || sIn <= 0.0 || sIn > rb * 6.0) { return vec3f(0.0); }
+  let u = normalize(q.xyz + star); let v = p - q.xyz; let al = dot(v, u); let lat = v - u * al; let rho = length(lat);
+  let w = lee(lat, u, rho, rb, sIn);
+  let off = (length(v) - rb) / rb;
+  let pile = 0.55 * exp(-max(off, 0.0) * 7.0) * smoothstep(0.0, rb * 0.5, sIn) * (1.0 - smoothstep(rb * 3.0, rb * 6.0, sIn));
+  return vec3f(w.x, w.y, pile);
+}
+/**
+ * The hollow in a world's lee. The fire pours round the sides and meets again about a radius behind, so the hollow is
+ * shallow, narrows as it closes, and has a torn mouth, not a bored one. x: how far the surface is held back, y: nearness to its edge.
+ */
+fn lee(lat: vec3f, u: vec3f, rho: f32, rb: f32, sIn: f32) -> vec2f {
+  let e1 = normalize(cross(u, vec3f(0.31, 0.9, 0.3))); let e2 = cross(u, e1);
+  let phi = atan2(dot(lat, e2), dot(lat, e1) + 1.0e-9);
+  let torn = 1.0 + 0.1 * sin(3.0 * phi + rb * 0.37) + 0.05 * sin(7.0 * phi + rb * 1.3) + 0.02 * sin(13.0 * phi + rb * 2.1);
+  let closing = smoothstep(rb * 1.6, rb * 3.8, sIn);
+  let x = rho / (rb * 1.22 * torn * (1.0 - 0.55 * closing));
+  let held = min(sIn, rb * 1.5) * (1.0 - smoothstep(rb * 2.4, rb * 4.2, sIn));
+  return vec2f(held * exp(-x * x * x), smoothstep(3.2, 1.6, x));
 }
 fn strike(p: vec3f, b: vec4f, w: f32) -> f32 {
   if (b.w <= 0.0) { return 0.0; }
@@ -403,70 +512,61 @@ fn deep(d: vec3f, mu: f32, sun: vec3f, n: texture_3d<f32>, s: sampler) -> vec3f 
   return col * mix(vec3f(1.0), vec3f(0.24, 0.25, 0.28), dust) + vec3f(0.0020, 0.0025, 0.0032);
 }`);
 
-/** Blend with the last frame where it still agrees with this one: hides the grain of so few steps. */
+/** The picture at full size, from fewer rays than pixels. Each frame's rays land in a different place; a pixel takes this frame's word for it
+ * when a ray went right through it, and otherwise mostly keeps what it had, as long as that still agrees with what's around it now. */
 const settleCode = wgslFn(/* wgsl */`
-fn settleGas(uv: vec2f, now: texture_2d<f32>, old: texture_2d<f32>, depthTex: texture_depth_2d, s: sampler, right: vec4f, up: vec4f, fwd: vec4f, was: mat4x4f, moved: vec4f) -> vec4f {
-  let dim = vec2i(textureDimensions(now)); let px = vec2i(uv * vec2f(dim));
-  let c = textureLoad(now, px, 0);
-  // Only neighbours at about the same distance count, or the clear air in front of a ship smears into the sky round it.
-  let fd = vec2f(textureDimensions(depthTex)); let k = fd / vec2f(dim);
-  let z = log2(textureLoad(depthTex, vec2i((vec2f(px) + 0.5) * k), 0) + 1.0e-7);
-  var lo = c; var hi = c; var sum = c; var tot = 1.0;
-  for (var x = -1; x <= 1; x++) { for (var y = -1; y <= 1; y++) {
-    if (x == 0 && y == 0) { continue; }
-    let at = clamp(px + vec2i(x, y), vec2i(0), dim - 1);
-    if (abs(log2(textureLoad(depthTex, vec2i((vec2f(at) + 0.5) * k), 0) + 1.0e-7) - z) > 1.6) { continue; }
-    let q = textureLoad(now, at, 0);
-    lo = min(lo, q); hi = max(hi, q); sum += q; tot += 1.0;
-  } }
-  let mean = sum / tot;
-  let nd = vec2f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
-  let d = normalize(fwd.xyz + right.xyz * nd.x * right.w + up.xyz * nd.y * up.w);
-  let q = was * vec4f(d * moved.w + moved.xyz, 1.0);
-  let w = q.xy / q.w * vec2f(0.5, -0.5) + 0.5;
-  if (q.w <= 0.0 || any(w < vec2f(0.0)) || any(w > vec2f(1.0))) {
-    // Newly revealed edge: crisp 3x3 depth-aware blend instead of wide blurry 7x7 box.
-    var far = vec4f(0.0); var n = 0.0;
-    for (var x = -1; x <= 1; x++) { for (var y = -1; y <= 1; y++) {
-      let at = clamp(px + vec2i(x, y), vec2i(0), dim - 1);
-      if (abs(log2(textureLoad(depthTex, vec2i((vec2f(at) + 0.5) * k), 0) + 1.0e-7) - z) > 1.6) { continue; }
-      let g = exp(-0.45 * f32(x * x + y * y)); far += textureLoad(now, at, 0) * g; n += g;
-    } }
-    return far / n;
-  }
-  let h = clamp(textureSampleLevel(old, s, w, 0.0), lo, hi);
-  return mix(mix(c, mean, 0.08), h, 0.78);
-}`);
-
-/** Back to full size, taking each pixel only from low-resolution neighbours at about its own distance. */
-const spreadCode = wgslFn(/* wgsl */`
-fn spreadGas(uv: vec2f, gas: texture_2d<f32>, depthTex: texture_depth_2d) -> vec4f {
-  let fd = vec2f(textureDimensions(depthTex)); let gd = vec2f(textureDimensions(gas));
-  let z = log2(textureLoad(depthTex, vec2i(uv * fd), 0) + 1.0e-7);
-  let g = uv * gd - 0.5; let i = floor(g); let f = g - i;
+fn settleGas(uv: vec2f, now: texture_2d<f32>, old: texture_2d<f32>, depthTex: texture_depth_2d, s: sampler, right: vec4f, up: vec4f, fwd: vec4f, was: mat4x4f, moved: vec4f, jit: vec4f) -> vec4f {
+  let gd = vec2f(textureDimensions(now)); let fd = vec2f(textureDimensions(depthTex));
+  let z = log2(textureLoad(depthTex, vec2i(uv * fd), 0) + 1.0e-16);
+  // Where this pixel sits among this frame's rays.
+  let g = uv * gd - 0.5 - jit.xy; let i = floor(g); let f = g - i;
   var sum = vec4f(0.0); var tot = 0.0; var best = 1.0e9;
+  // Only rays that stopped at about this pixel's distance count, or the clear air in front of a ship smears into the sky round it.
   for (var k = 0; k < 4; k++) {
     let o = vec2f(f32(k & 1), f32(k >> 1));
     let q = clamp(i + o, vec2f(0.0), gd - 1.0);
-    let zq = log2(textureLoad(depthTex, vec2i((q + 0.5) / gd * fd), 0) + 1.0e-7);
+    let zq = log2(textureLoad(depthTex, vec2i(clamp((q + 0.5 + jit.xy) / gd * fd, vec2f(0.0), fd - 1.0)), 0) + 1.0e-16);
     let b = mix(1.0 - f, f, o);
     let off = abs(z - zq); best = min(best, off);
     let w = (b.x * b.y + 0.002) / (0.02 + off * off);
-    sum += textureLoad(gas, vec2i(q), 0) * w; tot += w;
+    sum += textureLoad(now, vec2i(q), 0) * w; tot += w;
   }
+  let m = vec2i(clamp(round(g), vec2f(0.0), gd - 1.0)); let top = vec2i(gd) - 1;
+  // What the past is allowed to say: nothing brighter or darker than some ray round here found this frame. Kept that loose on purpose:
+  // a thread of fire thinner than the gap between rays is only ever caught by one of them, and has to survive on that.
+  var lo = vec4f(1.0e9); var hi = vec4f(-1.0e9);
+  for (var x = -1; x <= 1; x++) { for (var y = -1; y <= 1; y++) {
+    let q = textureLoad(now, clamp(m + vec2i(x, y), vec2i(0), top), 0);
+    lo = min(lo, q); hi = max(hi, q);
+  } }
   if (best > 1.2) {
     // On the very edge of something none of the four may be on this side of it: look one ring further out.
     for (var x = -1; x <= 2; x++) { for (var y = -1; y <= 2; y++) {
       if (x >= 0 && x <= 1 && y >= 0 && y <= 1) { continue; }
       let q = clamp(i + vec2f(f32(x), f32(y)), vec2f(0.0), gd - 1.0);
-      let off = abs(z - log2(textureLoad(depthTex, vec2i((q + 0.5) / gd * fd), 0) + 1.0e-7));
+      let off = abs(z - log2(textureLoad(depthTex, vec2i(clamp((q + 0.5 + jit.xy) / gd * fd, vec2f(0.0), fd - 1.0)), 0) + 1.0e-16));
       let w = 0.2 / (0.02 + off * off);
-      sum += textureLoad(gas, vec2i(q), 0) * w; tot += w;
+      sum += textureLoad(now, vec2i(q), 0) * w; tot += w;
     } }
   }
-  return sum / tot;
+  let c = sum / tot;
+  lo = min(lo, c); hi = max(hi, c);
+  let nd = vec2f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+  let d = normalize(fwd.xyz + right.xyz * nd.x * right.w + up.xyz * nd.y * up.w);
+  let q = was * vec4f(d * moved.w + moved.xyz, 1.0);
+  let w = q.xy / q.w * vec2f(0.5, -0.5) + 0.5;
+  if (q.w <= 0.0 || any(w < vec2f(0.0)) || any(w > vec2f(1.0)) || best > 1.2) { return c; }
+  let was0 = textureSampleLevel(old, s, w, 0.0); let h = clamp(was0, lo, hi);
+  // How nearly one of this frame's rays went through this very pixel, in screen pixels.
+  let miss = (g - round(g)) * fd / gd;
+  // Where the past had to be pulled a long way back into line it was about something else (the view swung, the fire moved on): drop it at once
+  // and take the present, soft as it is, over a sharp picture of the wrong thing.
+  let stale = smoothstep(0.3, 1.2, length(was0 - h) / (length(hi - lo) + 0.002));
+  return mix(h, c, max(mix(jit.z, jit.w, exp(-dot(miss, miss) * 1.6)), stale * 0.6));
 }`);
 
+/** Where in its pixel each frame's ray goes: eight spots that between them cover it evenly. */
+const SPOTS = [...Array(8)].map((_, i) => { const h = (b: number) => { let f = 1, r = 0; for (let k = i + 1; k > 0; k = Math.floor(k / b)) { f /= b; r += f * (k % b); } return r - 0.5; }; return [h(2), h(3)]; });
 const frac = (x: number, l: number) => { const v = x / l; return v - Math.floor(v); };
 
 /** How stone breaks: a tiling block of cells, each one a flat face leaning its own way. rgb: the lean, a: how far to the nearest edge. */
@@ -493,11 +593,12 @@ export class Gas {
   readonly facets = new THREE.Storage3DTexture(N, N, N);
   private readonly now = this.target();
   private hist = [this.target(), this.target()];
-  readonly full: THREE.RenderTarget;
+  /** The finished gas at screen size: whichever of the two was drawn last. */
+  readonly out: ReturnType<typeof texture>;
+  width = 4; height = 4;
   private readonly march: THREE.QuadMesh;
   private readonly settle: THREE.QuadMesh;
-  private readonly spread: THREE.QuadMesh;
-  private readonly now4 = Object.fromEntries(['right', 'up', 'fwd', 'away', 'o1', 'o2', 'o3', 'o4', 'r0', 'r1', 'r2', 'r3', 'scales', 'weights', 'p0', 'p1', 'p2', 'h0', 'h1', 'h2', 'b0', 'b1', 'b2', 'wide', 'lamp', 'wave', 'misc', 'starRim', 'starCore', 'eye', 'place', 'other', 'lit', 'thickness'].map((k) => [k, uniform(new THREE.Vector4())])) as unknown as Record<string, { value: THREE.Vector4 }>;
+  private readonly now4 = Object.fromEntries(['right', 'up', 'fwd', 'away', 'o1', 'o2', 'o3', 'o4', 'r0', 'r1', 'r2', 'r3', 'scales', 'weights', 'p0', 'p1', 'p2', 'h0', 'h1', 'h2', 'b0', 'b1', 'b2', 'wide', 'lamp', 'wave', 'misc', 'starRim', 'starCore', 'rt', 'ext', 'q0', 'q1', 'q2', 'bg', 'tintA', 'tintB', 'tintC', 'jet', 'jetHow', 'eye', 'place', 'other', 'lit', 'thickness', 'jit'].map((k) => [k, uniform(new THREE.Vector4())])) as unknown as Record<string, { value: THREE.Vector4 }>;
   private readonly land = Object.fromEntries(['landA', 'landB', 'lookA', 'lookB'].map((k) => [k, uniform(new THREE.Matrix4())])) as unknown as Record<string, { value: THREE.Matrix4 }>;
   private readonly air = uniform(new THREE.Vector4(1, 1, 1, 1));
   private readonly toShadow = uniform(new THREE.Matrix4());
@@ -508,14 +609,19 @@ export class Gas {
   private readonly was = uniform(new THREE.Matrix4());
   private readonly moved = uniform(new THREE.Vector4());
   private readonly old: ReturnType<typeof texture>;
-  private readonly settled: ReturnType<typeof texture>;
   private readonly lastAbs = new THREE.Vector3(NaN);
   private readonly drift = new THREE.Vector3();
   private readonly axis = new THREE.Vector3();
   private frame = 0;
+  private turn = 0;
+  private ion = 0;
+  /** How much of the new frame a pixel takes: where no ray came near it, and where one went straight through. */
+  keep = [0.04, 0.14];
   readonly fury = new Fury();
-  /** Rays per screen pixel, each way — high enough for crisp supernova filaments and clean silhouettes. */
-  scale = 0.72;
+  /** The worlds in the sky this frame, from whoever drew them. */
+  bodies: Seen[] = [];
+  /** Rays per screen pixel, each way. Fewer than one: the picture is built up to full sharpness over a few frames. */
+  scale = 0.56;
 
   private target() { return new THREE.RenderTarget(4, 4, { type: THREE.HalfFloatType, depthBuffer: false }); }
 
@@ -526,7 +632,6 @@ export class Gas {
       t.minFilter = t.magFilter = THREE.LinearFilter;
       t.generateMipmaps = false;
     }
-    this.full = this.target();
     const quad = (node: unknown) => { const m = new THREE.NodeMaterial(); m.fragmentNode = node as never; m.depthTest = m.depthWrite = false; return new THREE.QuadMesh(m); };
     const n3 = texture3D(noise), f3 = texture3D(this.facets), dt = texture(depth) as never;
     const call = (f: unknown, args: Record<string, unknown>) => (f as (a: Record<string, unknown>) => unknown)(args);
@@ -534,9 +639,8 @@ export class Gas {
     u.starCore.value.set(1.62, 0.64, 0.20, 1.0);
     this.march = quad(call(marchCode, { uv: uv(), depthTex: dt, n: n3, fac: f3, s: sampler(n3 as never), ...u, ...this.land, air: this.air, toShadow: this.toShadow, shade: this.shade }));
     this.old = texture(this.hist[0].texture);
-    this.settled = texture(this.hist[1].texture);
-    this.settle = quad(call(settleCode, { uv: uv(), now: texture(this.now.texture), old: this.old, depthTex: dt, s: sampler(this.old as never), right: u.right, up: u.up, fwd: u.fwd, was: this.was, moved: this.moved }));
-    this.spread = quad(call(spreadCode, { uv: uv(), gas: this.settled, depthTex: dt }));
+    this.out = texture(this.hist[1].texture);
+    this.settle = quad(call(settleCode, { uv: uv(), now: texture(this.now.texture), old: this.old, depthTex: dt, s: sampler(this.old as never), right: u.right, up: u.up, fwd: u.fwd, was: this.was, moved: this.moved, jit: u.jit }));
   }
 
   async init() {
@@ -551,12 +655,16 @@ export class Gas {
   setStar(g: StarGenome) {
     this.now4.starRim.value.set(g.rimTint[0], g.rimTint[1], g.rimTint[2], g.ashScale);
     this.now4.starCore.value.set(g.coreTint[0], g.coreTint[1], g.coreTint[2], 1);
+    this.now4.rt.value.set(g.grain[0], g.grain[1], g.grain[2], 0);
+    this.now4.ext.value.set(g.fingers, g.fingerReach, 0, 0);
+    const j = g.jet;
+    if (j) { this.now4.jet.value.set(...j.axis, j.reach); this.now4.jetHow.value.set(j.width, j.power, j.twin ? 1 : 0, j.knots); } else this.now4.jet.value.set(0, 0, 0, 0);
   }
 
   resize(w: number, h: number) {
-    const a = Math.max(8, Math.round(w * this.scale)), b = Math.max(8, Math.round(h * this.scale));
-    for (const t of [this.now, ...this.hist]) t.setSize(a, b);
-    this.full.setSize(w, h);
+    this.width = w; this.height = h;
+    this.now.setSize(Math.max(8, Math.round(w * this.scale)), Math.max(8, Math.round(h * this.scale)));
+    for (const t of this.hist) t.setSize(w, h);
   }
 
   /** The two places nearest you, and how dusty each one is. */
@@ -564,8 +672,10 @@ export class Gas {
     const u = this.now4, map = this.shadow?.map?.depthTexture;
     if (map) { this.shade.value = map; this.toShadow.value.copy(this.shadow!.matrix); }
     u.eye.value.set(cam.position.x, cam.position.y, cam.position.z, 0);
-    u.lit.value.set(this.sunlight.x, this.sunlight.y, this.sunlight.z, 0);
-    u.thickness.value.set(0, 0, 1, 0);
+    // Dust round a place takes the colour of the region it's in: the same sun through ochre silicate or through blue ionised gas.
+    const tint = this.air.value;
+    u.lit.value.set(this.sunlight.x * tint.x, this.sunlight.y * tint.y, this.sunlight.z * tint.z, 0);
+    u.thickness.value.set(0, 0, 1, this.ion);
     if (!map) return;
     const off = (s: Site) => Math.hypot(s.pos.x - w.origin.x - cam.position.x, s.pos.y - w.origin.y - cam.position.y, s.pos.z - w.origin.z - cam.position.z);
     const list = w.sites.filter((s) => !s.gone).map((s) => ({ s, r: s.radius * 1.25 + 500, d: off(s) })).filter((o) => o.d < o.r + 5200).sort((a, b) => a.d - a.r - b.d + b.r);
@@ -577,15 +687,20 @@ export class Gas {
 
   /** Tell the shader which regions are near, measured from the camera, using each region's unique continuous BiomeGenome. */
   private lands(w: OpenWorld, x: number, y: number, z: number) {
-    const { landA, landB, lookA, lookB } = this.land, sky = this.air.value, k = [0, 0, 0]; let sum = 0, near = 0, veil = 0;
+    const { landA, landB, lookA, lookB } = this.land, sky = this.air.value, k = [0, 0, 0]; let sum = 0, near = 0, veil = 0, ion = 0;
+    // Gas and dust hang where the wreckage and rock are. Between those places space is empty, and a bank of cloud beside a world would be the size of a continent.
+    let held = 0;
+    for (const p of w.pockets) held = Math.max(held, 1 - THREE.MathUtils.smoothstep(Math.hypot(p.pos.x - x, p.pos.y - y, p.pos.z - z) / p.radius, 0.85, 1.25));
     w.regions.forEach((g, i) => {
       const at = i < 4 ? landA : landB, look = i < 4 ? lookA : lookB, o = (i & 3) * 4, l = g.genome, dx = g.pos.x - x, dy = g.pos.y - y, dz = g.pos.z - z, d = Math.hypot(dx, dy, dz);
       if (!i) near = d;
       at.value.elements.splice(o, 4, dx, dy, dz, near);
-      look.value.elements.splice(o, 4, ...l.gas, l.more);
-      const f = Math.exp((near - d) / 40000); sum += f; l.air.forEach((c, j) => { k[j] += c * f; }); veil += l.veil * f;
+      look.value.elements.splice(o, 4, ...l.gas, l.more * held);
+      // Tight enough that the region you are in is the one you see, loose enough that crossing a border takes a few seconds on the drive.
+      const f = Math.exp((near - d) / 14000); sum += f; l.air.forEach((c, j) => { k[j] += c * f; }); veil += l.veil * f; ion += l.ion * f;
     });
-    sky.set(k[0] / sum, k[1] / sum, k[2] / sum, veil / sum);
+    sky.set(k[0] / sum, k[1] / sum, k[2] / sum, (veil / sum) * (0.3 + 0.7 * held));
+    this.ion = ion / sum;
   }
 
   /** Where the camera sits in each size of noise. Done here in double precision; the GPU never sees a large number. */
@@ -601,10 +716,19 @@ export class Gas {
     // Gas creeps on its own a little, so even hanging still nothing is frozen.
     this.drift.addScaledVector(this.axis, dt * 34);
     const put = (v: THREE.Vector4, l: number, k: number, wv: number) => v.set(frac(x - this.drift.x * k, l), frac(y - this.drift.y * k, l), frac(z - this.drift.z * k, l), wv);
-    this.frame = (this.frame + 1) % 64;
+    // A prime, so the grain a ray is given never falls into step with which part of its pixel it went through.
+    this.frame = (this.frame + 1) % 1021; this.turn = (this.turn + 1) % SPOTS.length;
+    const j = SPOTS[this.turn];
+    u.jit.value.set(j[0], j[1], this.keep[0], this.keep[1]);
     put(u.o1.value, 1500000, 1, gap); put(u.o2.value, 96000, 1, w.time); put(u.o3.value, 15000, 0.8, this.frame); put(u.o4.value, 2600, 0.6, w.heat);
     const f = this.fury;
     f.update(w, cam.position, dt);
+    u.rt.value.w = w.time;
+    // The worlds the front is on, or about to be: it has to go round them.
+    const hit = this.bodies.filter((b) => b.gap < b.radius * 4.5 && b.gap > -b.radius * 5).sort((a, b) => a.far - b.far);
+    for (let k = 0; k < 3; k++) { const b = hit[k], q = u[`q${k}`].value; if (b) q.set(b.at.x, b.at.y, b.at.z, b.radius); else q.set(0, 0, 0, 0); u.bg.value.setComponent(k, b?.gap ?? 0);
+      // What its air looks like torn off: its own colour, and how much of it there was to lose. A bare rock sheds only dust.
+      if (b) { const l = b.world.look, c = l.airDepth > 0.05 ? l.air : l.palette[1], m = Math.max(...c, 1e-3); u[`tint${'ABC'[k]}`].value.set(c[0] / m, c[1] / m, c[2] / m, 0.25 + Math.min(1.4, l.airDepth * 0.9 + l.hazeDepth * 0.5)); } }
     f.offsets.forEach((o, k) => u[`r${k}`].value.copy(o));
     u.scales.value.copy(f.scales); u.weights.value.copy(f.weights);
     f.plumes.forEach((q, k) => { u[`p${k}`].value.copy(q.at); u[`h${k}`].value.copy(q.how); });
@@ -626,9 +750,9 @@ export class Gas {
     const r = this.renderer, back = r.getRenderTarget();
     r.setRenderTarget(this.now); this.march.render(r);
     const [a, b] = this.hist;
-    this.old.value = a.texture; this.settled.value = b.texture;
+    this.old.value = a.texture;
     r.setRenderTarget(b); this.settle.render(r);
-    r.setRenderTarget(this.full); this.spread.render(r);
+    this.out.value = b.texture;
     r.setRenderTarget(back);
     this.hist = [b, a];
     // Rotation only: the position part travels in `moved`.

@@ -30,11 +30,15 @@ export class Stars {
       tint.set([c[0] * bright, c[1] * bright, c[2] * bright, 0], i * 4);
     }
     const a = instancedBufferAttribute<'vec4'>(new THREE.InstancedBufferAttribute(at, 4), 'vec4'), t = instancedBufferAttribute<'vec4'>(new THREE.InstancedBufferAttribute(tint, 4), 'vec4');
-    const m = new THREE.MeshBasicNodeMaterial({ transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
+    // Behind everything, worlds included: drawn at no depth at all, and only as far as what's already there lets them through.
+    const m = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false });
+    m.blending = THREE.CustomBlending; m.blendSrc = THREE.OneMinusDstAlphaFactor; m.blendDst = THREE.OneFactor; m.blendSrcAlpha = THREE.ZeroFactor; m.blendDstAlpha = THREE.OneFactor;
     m.vertexNode = Fn(() => {
       const p = modelViewMatrix.mul(vec4(a.xyz.mul(FAR), 1)).toVar();
       p.xy.addAssign(positionGeometry.xy.mul(a.w).mul(this.pixel).mul(FAR * 2));
-      return cameraProjectionMatrix.mul(p);
+      const c = cameraProjectionMatrix.mul(p).toVar();
+      c.z.assign(0);
+      return c;
     })();
     const c = varying(positionGeometry.xy), r = length(vec2(c.x, c.y));
     // Diamond-sharp core with a delicate airy halo instead of blurry polka dots.

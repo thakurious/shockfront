@@ -12,7 +12,7 @@ const scarCode = wgslFn(/* wgsl */`
 fn scarAt(world: vec3f, uv: vec2f, depthTex: texture_depth_2d, n: texture_3d<f32>, ns: sampler, a: vec4f, q: vec4f, b: vec4f, eye: vec3f, fwd: vec4f) -> vec4f {
   let dim = vec2f(textureDimensions(depthTex)); let z = textureLoad(depthTex, vec2i(min(uv * dim, dim - 1.0)), 0);
   if (z <= 0.0) { discard; }
-  let ray = normalize(world - eye); let far = 4.0e6; let deep = fwd.w * far / (z * (far - fwd.w) + fwd.w);
+  let ray = normalize(world - eye); let far = 1.0e13; let deep = fwd.w * far / (z * (far - fwd.w) + fwd.w);
   let hit = eye + ray * (deep / max(0.05, dot(ray, fwd.xyz))) - a.xyz;
   let iq = vec4f(-q.xyz, q.w); let p = hit + 2.0 * cross(iq.xyz, cross(iq.xyz, hit) + iq.w * hit);
   let d = p.xy / a.w; let r0 = length(d);

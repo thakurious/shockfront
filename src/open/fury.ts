@@ -2,10 +2,12 @@ import * as THREE from 'three/webgpu';
 import type { OpenWorld } from '../sim/openWorld';
 
 const RUNGS = 4, BIG = 260000, SMALL = 1400, PER = (BIG / SMALL) ** (1 / RUNGS);
+/** How far off the front was at most when its look was settled on: past this, its pattern grows in step with the distance. */
+const REACH = 76667;
 const smooth = (a: number, b: number, x: number) => THREE.MathUtils.smoothstep(x, a, b);
 
 /** A plume thrown out of the front: where on its surface, how wide, and how far through its life. */
-interface Plume { dir: THREE.Vector3; size: number; t: number; life: number; heat: number }
+interface Plume { dir: THREE.Vector3; size: number; /** Its size as a share of how far off the front was when it went up. */ share: number; t: number; life: number; heat: number }
 /** Lightning inside the front: where, and how long since it struck. */
 interface Bolt { at: THREE.Vector3; t: number; life: number; power: number; wide: number }
 
@@ -41,7 +43,9 @@ export class Fury {
     if (this.erupting.length >= this.plumes.length) this.erupting.shift();
     const gap = Math.max(900, w.gap), away = w.away(w.player.pos, v).clone();
     const dir = towards ? towards.clone().sub(w.star).normalize() : this.spread(away, w, gap, 0.35, 1.7);
-    this.erupting.push({ dir, size: size ?? gap * (0.26 + Math.random() * 0.34), t: 0, life: 15 + Math.random() * 7, heat: 0.6 + Math.random() * 0.5 });
+    // However far off you watch from, nothing it throws up is bigger than a fair piece of the star itself.
+    const big = Math.min(size ?? gap * (0.26 + Math.random() * 0.34), w.radius * 0.11);
+    this.erupting.push({ dir, size: big, share: big / gap, t: 0, life: 15 + Math.random() * 7, heat: 0.6 + Math.random() * 0.5 });
     this.onPlume?.(1 / (1 + gap / 26000), dir.clone().multiplyScalar(w.radius).add(w.star).sub(w.origin));
   }
 
@@ -58,10 +62,12 @@ export class Fury {
     if (Number.isNaN(this.lastAway.x)) this.lastAway.copy(away);
     const moved = side.copy(away).sub(this.lastAway).multiplyScalar(w.radius);
     this.lastAway.copy(away);
+    const far = Math.max(1, Math.min(w.gap, w.radius * 1.2) / REACH), slide = Math.log(far) / Math.log(BIG / SMALL);
     let sum = 0;
     const ls: number[] = [], ws: number[] = [];
     for (let i = 0; i < RUNGS; i++) {
-      const s = ((i + this.phase) % RUNGS) / RUNGS, l = SMALL * (BIG / SMALL) ** s, k = smooth(0, 0.2, s) * (1 - smooth(0.8, 1, s)) * (l / BIG) ** 0.3;
+      // The ladder of sizes slides up with distance, so from a million kilometres the wall is made of the same shapes it is from fifty.
+      const raw = (i + this.phase) / RUNGS - slide, s = raw - Math.floor(raw), l = SMALL * far * (BIG / SMALL) ** s, k = smooth(0, 0.2, s) * (1 - smooth(0.8, 1, s)) * (l / (BIG * far)) ** 0.3;
       ls.push(l); ws.push(k); sum += k;
       const o = this.offsets[i], d = this.drift[i], f = (x: number) => x - Math.floor(x);
       // Each size also slides over the others, which is what makes it boil instead of just growing.
@@ -76,7 +82,7 @@ export class Fury {
       this.nextBolt = Math.random() < 0.62 ? 0.08 + Math.random() * 0.35 : (1.2 + Math.random() * 3) * (1 - 0.5 * heat);
       if (this.striking.length < this.bolts.length) {
         const at = this.spread(away, w, gap, 0, 1.5).multiplyScalar(w.radius - gap * 0.02).add(w.star), power = 0.5 + Math.random() ** 2;
-        this.striking.push({ at, t: 0, life: 0.22 + Math.random() * 0.45, power, wide: gap * (0.1 + 0.16 * Math.random()) });
+        this.striking.push({ at, t: 0, life: 0.22 + Math.random() * 0.45, power, wide: Math.min(gap, w.radius * 0.4) * (0.1 + 0.16 * Math.random()) });
         this.onBolt?.((power * 0.7) / (1 + gap / 16000), at.clone().sub(w.origin));
       }
     }
@@ -87,9 +93,12 @@ export class Fury {
       const e = this.erupting[i];
       if (!e) { u.how.set(0, 0, 0, 0); return; }
       // Out fast, then slower and slower as it spreads; white at first, then cooling into smoke.
-      const k = e.t / e.life, up = 1 - Math.exp(-e.t * 0.55), hot = Math.exp(-e.t * 0.5) * e.heat;
-      u.at.set(e.dir.x, e.dir.y, e.dir.z, e.size * (0.55 + 0.6 * up));
-      u.how.set(e.size * 1.5 * up * (1 - k * k * k), hot, 0, 0);
+      // A plume thrown up from far off is still the size it looked: it shrinks in step as the front closes on you.
+      const k = e.t / e.life, up = 1 - Math.exp(-e.t * 0.55), hot = Math.exp(-e.t * 0.5) * e.heat, size = Math.min(e.size, e.share * gap, w.radius * 0.11);
+      // Where on the front it stands, from the eye: worked out here, where numbers this size keep their metres.
+      v.copy(e.dir).multiplyScalar(w.radius).add(w.star).sub(w.origin).sub(eye);
+      u.at.set(v.x, v.y, v.z, size * (0.55 + 0.6 * up));
+      u.how.set(size * 1.5 * up * (1 - k * k * k), hot, 0, 0);
       light += hot * 0.22;
     });
     for (let i = this.striking.length; i--;) if ((this.striking[i].t += dt) > this.striking[i].life) this.striking.splice(i, 1);

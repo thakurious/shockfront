@@ -12,7 +12,7 @@ import { Controls } from '../input';
 import { dailySeed, today } from '../records';
 import { CanvasGuard } from '../render/canvasGuard';
 import { COL } from '../render/palette';
-import { ACTIONS, onSettings, OPEN_NAMES, reducedMotion, settings } from '../settings';
+import { ACTIONS, keyName, onSettings, OPEN_NAMES, reducedMotion, settings } from '../settings';
 import { OpenBot } from '../sim/openBot';
 import { OpenWorld } from '../sim/openWorld';
 import { REGIONS } from '../sim/space';
@@ -142,7 +142,7 @@ function react(e: SimEvent) {
     case 'region': nav.say(e.name, REGIONS[e.kind].about, 5); break;
     case 'zone': nav.say(`Zone ${e.zone} — ${e.name}`, 'Deepening system threat · stronger weapons ahead', 5.2); break;
     case 'escaped': nav.say(`${e.system} Escaped`, `Heliopause breached (+${e.score.toLocaleString('en')} pts) · Endless flight unlocked`, 7); break;
-    case 'taken': nav.say(`${e.name} is gone`, 'The front reached it'); break;
+    case 'taken': if (e.world) { nav.say(`${e.name} is gone`, `The front reached it · ${keyName(settings.keys.behind)} to look back`, 5); nav.flare(); } else nav.say(`${e.name} is gone`, 'The front reached it'); break;
     case 'travel': if (e.state === 'off' && e.why === 'ambush') nav.say('Pulled out of the burn', 'Hunters ahead', 2.6); break;
     case 'capital': {
       const how = { broadside: 'Guns all round it. Come in over the bow or the stern', carrier: 'It keeps launching raiders. Break its bay guns to slow it', lance: 'One great gun, straight ahead of it. Get behind it, or behind a rock' }[e.ship.style];
@@ -198,13 +198,21 @@ function load() {
 
 // ---- Display ----
 let guard: CanvasGuard | null = null;
-const ratio = () => { switch (settings.resolution) { case 'high': return Math.min(devicePixelRatio, 2); case 'balanced': return Math.min(devicePixelRatio, 1.25); case 'fast': return Math.min(devicePixelRatio, 1) * 0.75; default: return Math.max(Math.min(devicePixelRatio, 1.75) * quality, 0.85); } };
+/** Rays through the gas for each screen pixel, each way: as shipped, and the least a struggling machine is taken down to. */
+const FINE = 0.56, COARSE = 0.44;
+const ratio = () => { switch (settings.resolution) { case 'high': return Math.min(devicePixelRatio, 2); case 'balanced': return Math.min(devicePixelRatio, 1.25); case 'fast': return Math.min(devicePixelRatio, 1) * 0.75; default: return Math.max(Math.min(devicePixelRatio, 1.75) * quality, sharpest()); } };
+/** Hulls, rock and lettering are never drawn coarser than the screen's own pixels: a slow machine gives up detail in the fire first, where it shows least. */
+const sharpest = () => Math.min(devicePixelRatio, 1);
+let fire = FINE;
 function size() { const w = Math.max(1, Math.floor(innerWidth * ratio())), h = Math.max(1, Math.floor(innerHeight * ratio())); renderer.setDrawingBufferSize(...(guard?.safeSize(w, h) ?? [w, h]), 1); }
 function watch(real: number) {
   stats.frames++;
   stats.ms += (real * 1000 - stats.ms) * 0.05;
   slowFrames = stats.ms > 28 ? slowFrames + 1 : 0;
-  if (settings.resolution === 'auto' && !params.has('fixed') && slowFrames > 120 && ratio() > 0.9) { quality *= 0.9; slowFrames = 0; size(); }
+  if (settings.resolution === 'auto' && !params.has('fixed') && slowFrames > 120) {
+    slowFrames = 0;
+    if (fire > COARSE) { fire = Math.max(COARSE, fire - 0.085); view.fineness = fire; } else if (ratio() > sharpest() + 0.01) { quality *= 0.9; size(); }
+  }
 }
 let settle = 0;
 function resize() { clearTimeout(settle); settle = window.setTimeout(size, 120); view.resize(innerWidth, innerHeight); hud.resize(innerWidth, innerHeight, Math.min(devicePixelRatio, 2)); nav.resize(innerWidth, innerHeight, Math.min(devicePixelRatio, 2)); }
@@ -216,7 +224,7 @@ onSettings((s) => {
   view.tune({ fov: s.fov, glow: s.glow, lens: s.lens, shake: reducedMotion() ? 0 : s.shake });
   view.calm = reducedMotion(); view.softFlashes = s.softFlashes;
   document.documentElement.dataset.motion = reducedMotion() ? 'reduced' : 'full';
-  if (s.resolution !== resolution) { resolution = s.resolution; quality = 1; if (ready) size(); }
+  if (s.resolution !== resolution) { resolution = s.resolution; quality = 1; fire = FINE; view.fineness = fire; if (ready) size(); }
 });
 
 // ---- Input that isn't flying ----

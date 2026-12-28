@@ -10,7 +10,7 @@ export function drop() { try { localStorage.removeItem(KEY); localStorage.remove
 export function kept(): SavedRun | null {
   try {
     const s = JSON.parse(localStorage.getItem(KEY) ?? 'null') as SavedRun | null;
-    const sound = s?.v === 1 && [s.seed, s.rng, s.time, s.score, s.radius, s.shield, s.hull, s.hunt, s.owed, s.nextWave, s.nextCapital, s.throttle].every(Number.isFinite) && s.hull > 0 && list(s.at, 3) && list(s.vel, 3) && list(s.quat, 4) && list(s.slots) && s.slots.length === 4 && list(s.waves) && list(s.found) && list(s.armed) && list(s.loose);
+    const sound = s?.v === 2 && [s.seed, s.rng, s.time, s.score, s.radius, s.shield, s.hull, s.hunt, s.owed, s.nextWave, s.nextCapital, s.throttle].every(Number.isFinite) && s.hull > 0 && list(s.at, 3) && list(s.vel, 3) && list(s.quat, 4) && list(s.slots) && s.slots.length === 4 && list(s.waves) && list(s.found) && list(s.armed) && list(s.loose);
     return sound ? s : null;
   } catch { return null; }
 }

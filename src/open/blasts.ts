@@ -19,7 +19,7 @@ fn marchBlast(world: vec3f, uv: vec2f, depthTex: texture_depth_2d, vol: texture_
   let bq = dot(ro, rd); let cq = dot(ro, ro) - 1.0; let h = bq * bq - cq;
   if (h <= 0.0) { discard; }
   let s = sqrt(h); let dim = vec2f(textureDimensions(depthTex));
-  let z = textureLoad(depthTex, vec2i(min(uv * dim, dim - 1.0)), 0); let far = 4.0e6;
+  let z = textureLoad(depthTex, vec2i(min(uv * dim, dim - 1.0)), 0); let far = 1.0e13;
   let hit = fwd.w * far / (z * (far - fwd.w) + fwd.w) / max(0.05, dot(dir, fwd.xyz)) / R;
   let t0 = max(-bq - s, 0.0); let t1 = min(-bq + s, hit);
   if (t1 <= t0) { discard; }

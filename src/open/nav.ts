@@ -1,12 +1,13 @@
 import { Vector2, Vector3 } from 'three';
 import { CSS, M_PER_U } from '../render/palette';
+import { KM } from '../sim/space';
 import { HELM } from '../sim/helm';
 import type { OpenWorld } from '../sim/openWorld';
 import { keyName, settings } from '../settings';
 import type { OpenView } from './openView';
 
-const s = new Vector2(), p = new Vector3();
-const far = (u: number) => { const m = u * M_PER_U; return m > 9950 ? `${Math.round(m / 1000).toLocaleString('en')} km` : m > 995 ? `${(m / 1000).toFixed(1)} km` : `${Math.round(m / 10) * 10} m`; };
+const s = new Vector2(), p = new Vector3(), toFront = new Vector3();
+const far = (u: number) => { const m = u * M_PER_U; return m > 0.9995e9 ? `${(m / 1e9).toFixed(m > 0.9995e10 ? 1 : 2)} million km` : m > 9950 ? `${Math.round(m / 1000).toLocaleString('en')} km` : m > 995 ? `${(m / 1000).toFixed(1)} km` : `${Math.round(m / 10) * 10} m`; };
 const fmtTTI = (sec: number) => { const s = Math.max(0, Math.ceil(sec)), m = Math.floor(s / 60), r = s % 60; return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`; };
 const KINDS = { wreck: 'Wreck', belt: 'Shattered rock', graveyard: 'Ship graveyard', canyon: 'Cleft', station: 'Dead port' } as const;
 
@@ -19,6 +20,50 @@ export class Nav {
   constructor(private readonly canvas: HTMLCanvasElement) { this.g = canvas.getContext('2d')!; }
   resize(w: number, h: number, dpr: number) { this.w = w; this.h = h; this.dpr = dpr; this.canvas.width = Math.round(w * dpr); this.canvas.height = Math.round(h * dpr); }
   clear() { this.g.setTransform(1, 0, 0, 1, 0, 0); this.g.clearRect(0, 0, this.canvas.width, this.canvas.height); }
+  /** Labels already on the glass this frame: nothing is written over anything else. Nearest things ask first. */
+  private readonly taken: [number, number, number, number][] = [];
+  private room(x: number, y: number, wide: number, high: number) {
+    for (const [a, b, c, d] of this.taken) if (Math.abs(x - a) < (wide + c) / 2 && Math.abs(y - b) < (high + d) / 2) return false;
+    this.taken.push([x, y, wide, high]); return true;
+  }
+  private flareFor = 0; private clock = 0;
+  /** Something big just went into the front: for a moment the whole sky behind you says so. */
+  flare(secs = 1.6) { this.flareFor = secs; }
+
+  /**
+   * The front is rarely where you're looking. Its light is: a glow along whichever edge of the glass it lies beyond, rising
+   * from nothing at twenty thousand kilometres to most of the frame when it is on your tail. Looking straight at it, the wall speaks for itself.
+   */
+  private loom(w: OpenWorld, view: OpenView, dt: number) {
+    const { g } = this, W = this.w, H = this.h;
+    this.clock += dt; this.flareFor = Math.max(0, this.flareFor - dt);
+    const near = 1 - Math.log(Math.max(w.gap, 150 * KM) / (150 * KM)) / Math.log(20000 / 150), flare = Math.min(1, this.flareFor * 1.4);
+    const k = Math.max(0, Math.min(1, near)) ** 1.5 * (0.9 + 0.1 * Math.sin(this.clock * 5.3) * Math.sin(this.clock * 1.7)) + flare * 0.7;
+    if (k < 0.01) return;
+    w.away(w.player.pos, toFront).negate().applyQuaternion(view.camera.quaternion.clone().invert());
+    // z > 0: it is behind the camera. Square on, there's no one edge to light, so all of them are.
+    const behind = Math.max(0, Math.min(1, (toFront.z + 0.2) / 0.9)), seen = Math.max(0, Math.min(1, (-toFront.z - 0.45) / 0.35));
+    const side = Math.hypot(toFront.x, toFront.y), ux = side > 1e-4 ? toFront.x / side : 0, uy = side > 1e-4 ? -toFront.y / side : 1, square = Math.max(0, Math.min(1, 1 - side * 2.2)) * behind;
+    const a = k * (1 - seen) * 0.62;
+    g.save(); g.globalCompositeOperation = 'lighter';
+    const paint = (cx: number, cy: number, r0: number, r1: number, alpha: number) => {
+      if (alpha < 0.004) return;
+      const grad = g.createRadialGradient(cx, cy, r0, cx, cy, r1);
+      grad.addColorStop(0, `rgba(255,214,150,${alpha})`); grad.addColorStop(0.35, `rgba(255,132,48,${alpha * 0.55})`); grad.addColorStop(1, 'rgba(255,90,20,0)');
+      g.fillStyle = grad; g.fillRect(0, 0, W, H);
+    };
+    const R = Math.hypot(W, H) / 2;
+    // One edge, when it's off to a side.
+    paint(W / 2 + ux * W * 0.66, H / 2 + uy * H * 0.72, R * 0.1, R * (0.5 + 0.55 * k), a * (1 - square));
+    // Every edge, when it's dead astern: bright rim, clear middle.
+    if (square * a > 0.004) {
+      const grad = g.createRadialGradient(W / 2, H / 2, R * (0.92 - 0.42 * k), W / 2, H / 2, R * 1.05);
+      grad.addColorStop(0, 'rgba(255,90,20,0)'); grad.addColorStop(0.7, `rgba(255,132,48,${a * square * 0.55})`); grad.addColorStop(1, `rgba(255,214,150,${a * square})`);
+      g.fillStyle = grad; g.fillRect(0, 0, W, H);
+    }
+    g.restore();
+  }
+
   say(note: string, sub = '', secs = 3.6) { this.note = note; this.sub = sub; this.noteFor = secs; }
 
   private text(t: string, x: number, y: number, size: number, col: string, face = 'B612', weight = 700) {
@@ -69,11 +114,19 @@ export class Nav {
     const { g } = this, W = this.w, H = this.h;
     g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     if (w.player.dead) return;
+    this.loom(w, view, dt);
     if (w.travel !== 'on') this.helm(w, view);
     const fighting = w.enemies.length > 0 && w.travel === 'off';
+    this.taken.length = 0;
+    // What's written in the middle of the glass comes first: no mark is put over the speed, a notice, or the way out.
+    const hinting = w.travel !== 'off' || (!fighting && !w.place && w.time > 3 && w.time < 45);
+    if (hinting) this.taken.push([W / 2, H * 0.3, 260, 44]);
+    if (this.noteFor > 0) this.taken.push([W / 2, H * 0.2 + 14, 560, 84]);
+    const gateSeen = !w.escaped && view.project(p.copy(w.space.escapeGate.pos).sub(w.origin), s, W, H) && !(view.cockpit && s.y > H * 0.78) && this.room(s.x, s.y, 170, 64);
     const list = w.sites.filter((x) => !x.gone && x !== w.place).map((x) => ({ x, d: x.pos.distanceTo(p.copy(w.player.pos).add(w.origin)) })).sort((a, b) => a.d - b.d).slice(0, 7);
     for (const { x, d } of list) {
       if (!view.project(p.copy(x.pos).sub(w.origin), s, W, H)) continue;
+      if (!this.room(s.x, s.y, 120, 56)) continue;
       // Behind the low panoramic glare-shield.
       if (view.cockpit && s.y > H * 0.78) continue;
       const off = Math.hypot(s.x - W / 2, s.y - H / 2), look = off < 190;
@@ -91,8 +144,33 @@ export class Nav {
       }
       g.globalAlpha = 1;
     }
+    // Where there's anything at all: the nearest few pockets of wreckage and rock you aren't already in. Out here they're the only places to go.
+    const here = p.copy(w.player.pos).add(w.origin).clone();
+    const zones = w.pockets.filter((k) => k !== w.pocket && w.gapAt(k.pos) > 0).map((k) => ({ k, d: k.pos.distanceTo(here) })).sort((a, b) => a.d - b.d).slice(0, 4);
+    for (const { k, d } of zones) {
+      if (!view.project(p.copy(k.pos).sub(w.origin), s, W, H) || (view.cockpit && s.y > H * 0.78)) continue;
+      const look = Math.hypot(s.x - W / 2, s.y - H / 2) < 190, tti = w.frontEta(w.gapAt(k.pos)), crit = tti < 120;
+      if (!this.room(s.x, s.y, look ? 150 : 110, 62)) continue;
+      g.globalAlpha = (fighting ? 0.3 : 1) * (look ? 1 : 0.6);
+      const r = look ? 9 : 6.5, col = crit ? CSS.take : CSS.ice;
+      for (const [c, wd] of [[CSS.under, 4], [col, 1.6]] as const) { g.strokeStyle = c; g.lineWidth = wd; g.beginPath(); g.arc(s.x, s.y, r, 0, Math.PI * 2); g.stroke(); }
+      if (look && !fighting) this.text(k.name, s.x, s.y - 24, 14, col);
+      this.text(tti < 600 ? `${far(d)} · TTI ${fmtTTI(tti)}` : far(d), s.x, s.y + 22, 12, crit ? CSS.take : CSS.bone2, 'B612', 400);
+      g.globalAlpha = 1;
+    }
+    // The worlds themselves, named when you look at one.
+    if (!fighting) for (const b of w.planets) {
+      if (b.gone || !view.project(p.copy(b.pos).sub(w.origin), s, W, H) || Math.hypot(s.x - W / 2, s.y - H / 2) > 150 || (view.cockpit && s.y > H * 0.78)) continue;
+      const d = b.pos.distanceTo(here) - b.radius;
+      // Not once it fills the glass: by then you know where you are.
+      if (d < b.radius * 0.6 || !this.room(s.x, s.y, 170, 44)) continue;
+      g.globalAlpha = 0.85;
+      this.text(b.name, s.x, s.y - 14, 13, CSS.bone);
+      this.text(`${far(d)} · ${Math.round((b.radius * 2 * M_PER_U) / 1000).toLocaleString('en')} km across`, s.x, s.y + 6, 11, CSS.bone2, 'B612', 400);
+      g.globalAlpha = 1;
+    }
     // Outer Heliopause Escape Gate landmark waypoint!
-    if (!w.escaped && view.project(p.copy(w.space.escapeGate.pos).sub(w.origin), s, W, H) && !(view.cockpit && s.y > H * 0.78)) {
+    if (gateSeen && view.project(p.copy(w.space.escapeGate.pos).sub(w.origin), s, W, H)) {
       const gd = w.space.escapeGate.pos.distanceTo(p.copy(w.player.pos).add(w.origin));
       const r = 9;
       g.globalAlpha = fighting ? 0.45 : 0.92;
@@ -102,7 +180,7 @@ export class Nav {
       g.globalAlpha = 1;
     }
     if (w.travel === 'spool') this.text(w.jammed ? 'Burn lighting. Their drive is fouling yours' : 'Burn lighting', W / 2, H * 0.3, 18, CSS.ice, 'Saira Variable', 600);
-    else if (w.travel === 'on') this.text(`${Math.round((w.player.vel.length() * M_PER_U) / 100) / 10} km/s`, W / 2, H * 0.3, 22, CSS.bone, 'Saira Variable', 600);
+    else if (w.travel === 'on') this.text(((v) => (v >= 100 ? `${Math.round(v).toLocaleString('en')} km/s` : `${v.toFixed(1)} km/s`))((w.player.vel.length() * M_PER_U) / 1000), W / 2, H * 0.3, 22, CSS.bone, 'Saira Variable', 600);
     else if (!fighting && !w.place && w.time > 3 && w.time < 11) this.text(`${keyName(settings.keys.behind)}  Look back`, W / 2, H * 0.3, 18, CSS.bone, 'Saira Variable', 600);
     else if (!fighting && !w.place && w.time < 45 && w.time > 11) this.text(`${keyName(settings.keys.travel)}  Travel burn`, W / 2, H * 0.3, 18, CSS.bone, 'Saira Variable', 600);
     // A great ship close by: its name, what's left of its reactor, and the guns it still has.
